@@ -697,6 +697,13 @@ table.mini tr.up td:first-child { font-weight: 700; }
 .ctlist button { display: grid; grid-template-columns: 34px 1fr auto; grid-template-rows: auto auto; gap: 0 8px; align-items: center; width: 100%; text-align: left; padding: 6px 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--ink); }
 .ctlist .pos { grid-row: span 2; } .ctlist small { grid-column: 2; color: var(--muted); font-size: 12px; } .ctlist em { grid-row: 1 / span 2; grid-column: 3; font-style: normal; font-size: 12px; text-align: right; }
 .ctlist li.exp button { border-color: var(--bad); }
+/* 名簿タブ・クラブタブの「契約更新」ボタン（タイトルと補足の2行） */
+.btn.ctopen { width: 100%; margin: 0 0 8px; padding: 8px 12px; }
+.btn.ctopen b { font-size: 15px; }
+.btn.ctopen small { font-weight: 500; font-size: 12px; color: var(--muted); line-height: 1.3; }
+.btn.ctopen.hot { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); background: var(--surface); }
+.btn.ctopen.hot small { color: var(--accent); }
+.card > .btn.ctopen { margin-top: 2px; }
 .row2.wrap { flex-wrap: wrap; display: flex; gap: 6px; }
 /* ハーフタイムの選手一覧は切らずに、画面全体をスクロール */
 .ht .plist { flex: none; overflow: visible; }
@@ -2163,7 +2170,7 @@ function aiTransfers() {
 //  3) 控えに回っている実力者（総合84以上・31歳以下）は、先発になれるクラブ（他国も）へ移籍しやすい
 function aiSquadBalance() {
   const mine = me(), ai = G.teams.filter(t => t !== mine), deals = [];
-  const move = (p, from, to, fee) => { from.roster.splice(from.roster.indexOf(p), 1); to.roster.push(p); if (fee) { to.money -= fee; from.money += fee; } p.ct = randint(2, 4); deals.push({ date: G.date, name: p.name, pos: p.pos, age: p.age, ovr: getOvr(p), from: from.name, to: to.name, fee: fee || 0 }); };
+  const move = (p, from, to, fee) => { from.roster.splice(from.roster.indexOf(p), 1); to.roster.push(p); if (fee) { to.money -= fee; from.money += fee; } p.ct = G.season_year + randint(1, 4); deals.push({ date: G.date, name: p.name, pos: p.pos, age: p.age, ovr: getOvr(p), from: from.name, to: to.name, fee: fee || 0 }); };
   for (const t of ai) {
     const c = posCount(t);
     for (const pos of Object.keys(POS_MAX)) {
@@ -2429,12 +2436,15 @@ function simulateRivalManagement() {
 }
 
 function makeRivalOffer() {
-  if (rnd() > 0.3) return null;
   const mine = me();
   const pool = mine.roster.filter(p => !p.retired);
   if (!pool.length) return null;
+  // 契約が今季までの選手（ボスマン対象）：1月は他クラブがとくに狙ってくる
+  const final = typeof ctFinal === "function" ? ctFinal : () => false;
+  const exp = pool.filter(p => final(p)), jan = month() === 1;
+  if (rnd() > (jan && exp.length ? 0.5 : 0.3)) return null;
   const req = pool.filter(p => p.req || (G.watch && G.watch.uid === p.uid && G.date <= G.watch.until));   // 移籍を希望している選手・他クラブのスカウトが注目している選手にはオファーが来やすい
-  const target = req.length && rnd() < .6 ? choice(req) : choice(pool);
+  const target = req.length && rnd() < .6 ? choice(req) : (jan && exp.length && rnd() < .6) ? choice(exp) : choice(pool);
   // ごくまれに、資金力のあるクラブが主力・期待の若手に破格の額（市場価値の2〜3倍）を提示してくる
   if (rnd() < .05) {
     const star = pool.filter(p => getOvr(p) >= 80 || (p.potential >= 90 && p.age <= 23)).sort((a, b) => b.value - a.value)[0];
@@ -2445,7 +2455,9 @@ function makeRivalOffer() {
     }
   }
   // 提示額は市場価値の0.8〜1.6倍（期待の若手は1.2〜1.6倍）。払えるクラブだけが提示する
-  const mult = target.potential >= 90 && target.age <= 22 ? uniform(1.2, 1.6) : target.age <= 19 ? uniform(0.7, 1.0) : uniform(0.8, 1.4);
+  // 契約が今季までの選手は、このまま無償で出ていくのを織り込んで安め（×0.7）
+  let mult = target.potential >= 90 && target.age <= 22 ? uniform(1.2, 1.6) : target.age <= 19 ? uniform(0.7, 1.0) : uniform(0.8, 1.4);
+  if (final(target)) mult *= .7;
   const price = Math.trunc(target.value * mult / 100) * 100;
   const can = G.teams.map((t, i) => i).filter(i => i !== G.myIdx && G.teams[i].money >= price && G.teams[i].roster.length < 28);
   if (!can.length) return null;
@@ -3816,11 +3828,11 @@ const PKEYS = ["name", "pos", "age", "potential", "value", "condition", "fatigue
 const encP = p => PKEYS.map(k => p[k] ?? null);
 const decP = a => { const p = {}; PKEYS.forEach((k, i) => (p[k] = a[i])); return p; };
 function encodeSave(g) {
-  return { ...g, enc: 1, teams: g.teams.map(t => ({ ...t, roster: t.roster.map(encP), scout_candidates: (t.scout_candidates || []).map(encP) })), natPool: g.natPool ? g.natPool.map(encP) : null };
+  return { ...g, enc: 1, teams: g.teams.map(t => ({ ...t, roster: t.roster.map(encP), scout_candidates: (t.scout_candidates || []).map(encP) })), natPool: g.natPool ? g.natPool.map(encP) : null, freeAgents: (g.freeAgents || []).map(encP) };
 }
 function decodeSave(s) {
   if (!s.enc) return s;
-  const out = { ...s, teams: s.teams.map(t => ({ ...t, roster: t.roster.map(decP), scout_candidates: (t.scout_candidates || []).map(decP) })), natPool: s.natPool ? s.natPool.map(decP) : null };
+  const out = { ...s, teams: s.teams.map(t => ({ ...t, roster: t.roster.map(decP), scout_candidates: (t.scout_candidates || []).map(decP) })), natPool: s.natPool ? s.natPool.map(decP) : null, freeAgents: (s.freeAgents || []).map(x => Array.isArray(x) ? decP(x) : x) };
   delete out.enc;
   return out;
 }
@@ -6276,9 +6288,11 @@ function renderSeasonEnd() {
 
 function renderRoster() {
   const m = me(), r = sortRoster(active(m));
+  const exp = active(m).filter(p => p.ct != null && ctLeft(p) <= 1).length;
   return `<section class="card"><div class="ch-row"><h2 class="ch">選手名簿<small>${r.length}/${MAX_ROSTER}人</small></h2><button class="chip btnchip" data-act="sheet" data-arg="formation">${m.formation} ▾</button></div>
+    <button class="btn wide ctopen${exp ? " hot" : ""}" data-act="sheet" data-arg="contracts"><b>📝 契約更新</b><small>${exp ? `今季まで ${exp}人 · 更新しないと退団` : "契約年数・週給の確認と更新"}</small></button>
     ${rowHead()}<div class="plist">${r.map(p => playerRow(p, { act: "pdetail-mine", idx: m.roster.indexOf(p) })).join("")}</div>
-    <p class="muted small">選手をタップすると、能力の詳細を見たり契約を解除したりできます。</p></section>`;
+    <p class="muted small">選手をタップすると、能力の詳細や契約更新ができます。</p></section>`;
 }
 
 function renderTable() {
@@ -6350,13 +6364,17 @@ function renderMenu() {
   const m = me(); const f = m.facilities;
   const cloud = Cloud.ready ? (Cloud.meta ? `クラウド保存：${new Date(Cloud.meta.savedAt).toLocaleString("ja-JP")}` : "クラウド保存：まだありません") : "クラウド保存は claude.ai 上で開いたときに使えます";
   const conf = T.confirm === "reset";
+  const expN = active(m).filter(p => p.ct != null && ctLeft(p) <= 1).length;
   return `<section class="card"><h2 class="ch">クラブ</h2>
       <dl class="kv"><dt>資金</dt><dd class="${m.money < 0 ? "bad" : ""}">${yen(m.money)}</dd><dt>所属</dt><dd>${h(leagueName(G.country, m.division))} ${myRank()}位</dd><dt>シーズン</dt><dd>${G.season_year}/${G.season_year + 1}</dd>
       <dt>施設</dt><dd>医療 Lv.${f.medical} · ジム Lv.${f.training} · ユース Lv.${f.youth}</dd>
-      <dt>ファン</dt><dd>${(m.fans || 0).toLocaleString()}人</dd><dt>スタジアム</dt><dd>${(m.stadium || 0).toLocaleString()}人収容${m.stadiumBuild ? `（拡張工事中・あと${m.stadiumBuild.weeks}週）` : ""}</dd></dl></section>
+      <dt>ファン</dt><dd>${(m.fans || 0).toLocaleString()}人</dd><dt>スタジアム</dt><dd>${(m.stadium || 0).toLocaleString()}人収容${m.stadiumBuild ? `（拡張工事中・あと${m.stadiumBuild.weeks}週）` : ""}</dd>
+      <dt>週給総額</dt><dd>${yen(teamSalary(m))}<small class="muted">（見込み週収入 ${yen(Math.round(incomeEst(m)))}）</small></dd></dl></section>
+    <section class="card"><h2 class="ch">契約・移籍</h2>
+      <button class="btn wide ctopen${expN ? " hot" : ""}" data-act="sheet" data-arg="contracts"><b>📝 契約更新${expN ? `（今季まで ${expN}人）` : ""}</b><small>${expN ? "更新しないとシーズン終了で退団します" : "契約年数・週給の確認と更新"}</small></button>
+      <p class="muted small">契約が今季までの選手は名簿タブ上部の「契約更新」からも確認できます。1月の移籍期間には、契約が今季までの他クラブ選手とボスマン交渉（移籍金0）ができます。</p></section>
     ${mgrCard()}
     <section class="card"><h2 class="ch">歴史と実績</h2>
-      <button class="btn wide" data-act="sheet" data-arg="contracts">📝 契約${active(m).some(p => p.ct != null && ctLeft(p) <= 1) ? `（今季まで ${active(m).filter(p => p.ct != null && ctLeft(p) <= 1).length}人）` : ""}</button>
       <div class="row2"><button class="btn wide" data-act="sheet" data-arg="history">🏛️ クラブの歴史</button><button class="btn wide" data-act="sheet" data-arg="ach">🏅 実績 ${Object.keys(G.ach || {}).length}/${ACH.length}</button></div></section>
     <section class="card"><h2 class="ch">セーブ <small class="muted">スロット${curSlot}</small></h2>
       <p class="muted small">${HAS_CLOUD() ? "1日進むごとに端末に自動保存し、毎週月曜にクラウドへも保存します。" : "1日進むごとにこのスマホ（ブラウザ）の中に自動保存します。ブラウザのデータを消去するとセーブも消えるので、ときどき「ファイルに書き出す」でバックアップしてください。"}</p>
@@ -6415,7 +6433,7 @@ const SHEETS = {
       const cnt = active(me()).length;
       // 契約延長・契約解除は画面の下に固定（スクロールしなくても押せる）
       if (s.confirmRelease) foot = `<div class="confirm"><p>${h(p.name)} との契約を解除しますか？（移籍金は入りません）</p><div class="row2"><button class="btn ghost" data-act="rel-cancel">やめる</button><button class="btn danger" data-act="rel-go">契約を解除する</button></div></div>`;
-      else foot = `<div class="row2"><button class="btn primary" data-act="ct-from-player" data-arg="${me().roster.indexOf(p)}">📝 契約延長</button>${cnt <= 15 ? `<button class="btn ghost" disabled>契約解除（15人以下は不可）</button>` : `<button class="btn ghost dangertxt" data-act="rel-ask">契約を解除する</button>`}</div>`;
+      else foot = `<div class="row2"><button class="btn primary" data-act="ct-from-player" data-arg="${me().roster.indexOf(p)}">📝 契約更新</button>${cnt <= 15 ? `<button class="btn ghost" disabled>契約解除（15人以下は不可）</button>` : `<button class="btn ghost dangertxt" data-act="rel-ask">契約を解除する</button>`}</div>`;
       actions = `<h3 class="sh">育成方針</h3><div class="glist">${growthRow(p)}</div>`;
     } else if (s.mode === "market") {
       // 移籍リスト：クラブに所属している選手は獲得オファー（クラブ→本人の順に回答）、無所属の選手は契約交渉
@@ -7847,8 +7865,11 @@ function careerNotice() {
 }
 function careerNotice2() {
   const bn = bidNotice();
-  const c = me().academy || [];
-  return (typeof headhuntCard === "function" ? headhuntCard() : "") + bn + (c.length ? `<section class="card notice"><h2 class="ch">🎓 ユース昇格候補（${c.length}人）</h2><p class="muted small">アカデミーから、トップチームに上げたい若手の報告が届いています。</p><button class="btn primary wide" data-act="sheet" data-arg="academy">候補を見る</button></section>` : "");
+  const m = me(), c = m.academy || [];
+  // 1〜6月：契約が今季までの選手がいる間は、ホームに契約更新の案内を出す
+  const mo = month(), exp = mo >= 1 && mo <= 6 ? active(m).filter(p => p.ct != null && ctLeft(p) <= 1).sort((a, b) => getOvr(b) - getOvr(a)) : [];
+  const ctCard = exp.length ? `<section class="card notice"><h2 class="ch">📝 契約満了が近い選手（${exp.length}人）</h2><p class="small">${exp.slice(0, 4).map(p => `${h(p.name)}（${p.age}歳・総合${getOvr(p)}）`).join("・")}${exp.length > 4 ? ` ほか${exp.length - 4}人` : ""}</p><p class="muted small">シーズン終了までに更新しないと退団し、フリーエージェントになります。</p><button class="btn primary wide" data-act="sheet" data-arg="contracts">契約更新へ</button></section>` : "";
+  return (typeof headhuntCard === "function" ? headhuntCard() : "") + bn + ctCard + (c.length ? `<section class="card notice"><h2 class="ch">🎓 ユース昇格候補（${c.length}人）</h2><p class="muted small">アカデミーから、トップチームに上げたい若手の報告が届いています。</p><button class="btn primary wide" data-act="sheet" data-arg="academy">候補を見る</button></section>` : "");
 }
 
 // =====================================================================
@@ -8183,13 +8204,14 @@ for (const a of ACH.slice(-2)) ACH_BY[a[0]] = a;
 // =====================================================================
 // 第3段階C：性格・契約・満足度
 // =====================================================================
+// floor：要求額に対して、選手がサインに応じる最低ラインの割合（小さいほど値切れる。移籍希望中は floor に関係なく要求額が必要）
 const PERS = {
-  "野心家": { w: 18, desc: "出場機会と強いクラブを求める。給料の要求が高め", wage: 1.15, sat: 1.5 },
-  "忠誠心": { w: 15, desc: "給料の要求が控えめで、不満を持ちにくい", wage: .85, sat: .5 },
-  "プロ意識": { w: 18, desc: "練習でよく伸びる", wage: 1, sat: 1 },
-  "気分屋": { w: 15, desc: "日によって調子の波が大きい", wage: 1, sat: 1.2 },
-  "リーダー": { w: 12, desc: "チームの満足度を支える", wage: 1.05, sat: .8 },
-  "問題児": { w: 8, desc: "カードをもらいやすく、不満も出やすい", wage: 1.05, sat: 1.4 },
+  "野心家": { w: 18, desc: "出場機会と強いクラブを求める。給料の要求が高め", wage: 1.15, sat: 1.5, floor: 1.0 },
+  "忠誠心": { w: 15, desc: "給料の要求が控えめで、不満を持ちにくい", wage: .85, sat: .5, floor: .8 },
+  "プロ意識": { w: 18, desc: "練習でよく伸びる", wage: 1, sat: 1, floor: .88 },
+  "気分屋": { w: 15, desc: "日によって調子の波が大きい", wage: 1, sat: 1.2, floor: .92 },
+  "リーダー": { w: 12, desc: "チームの満足度を支える", wage: 1.05, sat: .8, floor: .88 },
+  "問題児": { w: 8, desc: "カードをもらいやすく、不満も出やすい", wage: 1.05, sat: 1.4, floor: .92 },
 };
 const perOf = p => p.per || (p.per = weighted(Object.entries(PERS).map(([k, v]) => [k, v.w])));
 const PER = p => PERS[perOf(p)];
@@ -8205,19 +8227,37 @@ function ensureContracts() {
     if (p.ct == null) {
       const first = !G.ctInit;   // 最初に契約を付けるときは残り1〜4年をランダムに
       p.ct = G.season_year + (first ? randint(0, 3) : (p.age <= 23 ? 3 : p.age <= 30 ? 2 : 1));
-      p.wage = p.wage || Math.round(baseWage(p) * wageScale(m) / 10) * 10;
+      // 最初のロースターは基本給（1.0倍）で開始。あとから加入した選手（ユース・FA・移籍）はクラブの給与相場（wageLevel）を適用
+      p.wage = p.wage || Math.round(baseWage(p) * (first ? 1 : wageLevel(m)) / 10) * 10;
       if (p.sat == null) p.sat = 70;
     }
   }
   G.ctInit = true;
 }
-// 更新の要求額（週給）：能力・性格・満足度で決まる
-// 給料の相場はクラブの収入の規模で決まる（収入が大きいクラブほど高い給料を払うことになる）
-//  見込みの週収入 4,500円までは1倍、9,000円で2倍、13,500円で3倍（上限）
+// 見込みの週収入（スポンサー・チケット・試合報酬）。給与相場とは無関係で、収支の目安として使う
 const incomeEst = t => { initFans(t); return sum((t.sponsors || []).map(x => x.weekly || 0)) + t.fans * .9 * TICKET_PRICE * (t.division === 2 ? ATT.d2price : 1) * .5 + MATCH_REW.win * .5 * (t.division === 2 ? MATCH_REW.d2 : 1); };
-const wageScale = t => clamp(incomeEst(t) / 4500, 1, 3);
-const wageDemand = p => Math.round(baseWage(p) * wageScale(me()) * PER(p).wage * (p.sat < 40 ? 1.2 : 1) / 10) * 10;
+// 給与相場：クラブの格（tier）・リーグ・ファン数で決まる給料の高さ（1.0〜2.0倍）。スポンサー収入には左右されない
+//  強豪（tier1）≈1.5倍、上位（tier2）≈1.2〜1.3倍、それ以外 ≈1.0〜1.1倍。ファンが8万人を超えると+0.25まで上乗せ
+function wageLevel(t) {
+  if (!t) return 1;
+  if (typeof initFans === "function") initFans(t);
+  const tier = t.tier || 3;
+  const fan = Math.max(0, Math.min(.25, ((t.fans || 0) - 30000) / 200000));
+  return clamp(1 + (tier === 1 ? .30 : tier === 2 ? .15 : 0) + (t.division === 1 ? .05 : 0) + fan, 1, 2);
+}
+// 契約年数の上限（年齢で決まる）
+const ctMaxYears = p => p.age >= 33 ? 2 : p.age >= 30 ? 3 : 5;
+// 年数係数：長期契約ほど週給が高い（1年ごとに+3%。5年契約で要求+12%）
+const ctYrFactor = years => 1 + .03 * Math.max(0, (years || 1) - 1);
+// 要求額（週給）：能力・クラブの給与相場・性格・満足度・契約年数で決まる
+const wageDemand = (p, years = 1) => Math.round(baseWage(p) * wageLevel(me()) * PER(p).wage * (p.sat < 40 ? 1.2 : 1) * ctYrFactor(years) / 10) * 10;
+// 選手がサインに応じる最低ライン（要求額に対する割合は性格で決まる。移籍希望中は要求額そのものが必要）
+const wageFloor = (p, years = 1) => { const dem = wageDemand(p, years); return p.req ? dem : Math.round(dem * (PER(p).floor || .9)); };
 const ctLeft = p => (p.ct ?? G.season_year) - G.season_year + 1;   // 今季を含めた残りシーズン
+// 契約が今季まで（＝今季の終わりに満了する）か。p.ct が未設定の他クラブ選手（旧セーブなど）は対象にしない
+const ctFinal = p => p != null && p.ct != null && p.ct >= G.season_year && p.ct - G.season_year + 1 <= 1;
+// ボスマン交渉の対象：契約が今季まで、かつ1月の移籍期間（他クラブの選手を移籍金0＋契約金で獲得できる）
+const ctBosman = p => month() === 1 && ctFinal(p);
 // 毎週（日曜）：満足度の変化と、移籍の希望
 function satWeekly() {
   const m = me(), d = G.day;
@@ -8239,7 +8279,7 @@ function satWeekly() {
     const share = played ? (p.season_apps || 0) / played : expShare;
     let ds = played >= 3 ? clamp((share - expShare) * 6, -2, 1) : 0;
     ds += teamMood * (perOf(p) === "野心家" ? 2 : 1);
-    if (p.wage < baseWage(p) * wageScale(me()) * .7) ds -= 1.5;          // 実力に対して給料が安い
+    if (p.wage < baseWage(p) * .6) ds -= 1.5;          // 実力に対して給料が安すぎる（基本給の6割未満。クラブの給与相場やスポンサー収入には左右されない）
     if (perOf(p) === "野心家" && m.division === 2) ds -= .7;
     ds *= ds < 0 ? P.sat : 1;
     if (leader) ds += .4;
@@ -8251,87 +8291,127 @@ function satWeekly() {
   // 気分屋は日によって調子が上下する
   for (const p of active(m)) if (perOf(p) === "気分屋") p.condition = clamp(p.condition + randint(-8, 8), 5, 100);
   // 契約が今季までの選手（1月から交渉できる）
-  if (month() >= 1 && month() <= 5 && !G.ctNotice && active(m).some(p => ctLeft(p) === 1)) { G.ctNotice = G.season_year; d.logs.push(L("📝 今季で契約が切れる選手がいます。クラブタブの「契約」から更新できます（更新しないとシーズン終了で退団）。", "head")); }
+  if (month() >= 1 && month() <= 5 && !G.ctNotice && active(m).some(p => ctLeft(p) === 1)) { G.ctNotice = G.season_year; d.logs.push(L("📝 今季で契約が切れる選手がいます。名簿タブかクラブタブの「契約更新」から更新できます（更新しないとシーズン終了で退団）。", "head")); }
 }
-// シーズン替わり：契約が切れた選手は退団、他クラブでも契約満了の選手が出る
+// シーズン替わり：契約が切れた選手は退団してFA市場へ。他クラブも契約満了の選手を出し、FA市場から補強する
+//  ・自クラブの満了選手 → FAプール（移籍金なしで他クラブへ移る）
+//  ・他クラブの選手：契約が未設定なら残り1〜5年を割り当て、満了した選手は再契約するかFAプールへ
+//  ・FAプールの選手はOVRの高い順に他クラブが獲得していき、残った選手が人間の獲得できる無所属選手（G.freeAgents）になる
 function contractsRollover(logs, prevYear) {
-  const m = me();
-  const gone = m.roster.filter(p => !p.retired && p.ct != null && p.ct < G.season_year);
+  const m = me(), y = G.season_year, pool = [];
+  // 1) 自クラブの契約満了選手
+  const gone = m.roster.filter(p => !p.retired && p.ct != null && p.ct < y);
   for (const p of gone) {
     leaveClub(p, m, "契約満了");
     m.roster.splice(m.roster.indexOf(p), 1);
-    const cl = choice(G.teams.filter(t => t !== m && t.roster.length < 28)); if (cl) cl.roster.push(p);
-    p.ct = null; p.wage = null; p.req = false;
-    logs.push(L(`📝 ${p.name} は契約満了で退団し、${cl ? cl.name : "他クラブ"}へ移りました。`, "bad"));
+    p.ct = null; p.wage = null; p.req = false; p.sat = 70;
+    pool.push(p);
+    logs.push(L(`📝 ${p.name} は契約満了で退団しました（フリーエージェント）。`, "bad"));
+  }
+  // 2) 他クラブの契約：未設定の選手には残り1〜5年を割り当て、満了した選手は再契約かFAプールへ
+  for (const t of G.teams) {
+    if (t === m) continue;
+    const exp = [];
+    for (const p of t.roster) {
+      if (p.retired) continue;
+      if (p.ct == null) { p.ct = y + randint(0, 4); continue; }   // 契約が未設定の選手（初期データ・旧セーブ）は残り1〜5年に
+      if (p.ct < y) exp.push(p);
+    }
+    for (const p of exp) {
+      // 主力や若手は残りやすい（年齢・実力で再契約の確率が変わる）
+      const keepP = (p.age <= 27 ? .82 : p.age <= 31 ? .7 : .45) + (getOvr(p) >= 78 ? .1 : 0);
+      if (rnd() < keepP) { p.ct = y + randint(1, 4); continue; }
+      t.roster.splice(t.roster.indexOf(p), 1);
+      p.ct = null; p.wage = null; p.req = false;
+      pool.push(p);
+    }
+  }
+  // 3) FA市場：OVRの高い順に他クラブが獲得していく。残った選手は人間が獲得できる
+  pool.sort((a, b) => getOvr(b) - getOvr(a));
+  G.freeAgents = [];
+  for (const p of pool) {
+    const cands = G.teams.filter(t => t !== m && t.roster.length < 26 && posCount(t)[p.pos] < POS_MAX[p.pos]);
+    let signed = false;
+    if (cands.length) {
+      const dest = weighted(cands.map(t => [t, (t.tier <= 2 ? 1.3 : 1) * (posCount(t)[p.pos] < POS_MIN[p.pos] ? 2 : 1) * (xiAvg(t) < getOvr(p) + 3 ? 1.6 : .7)]));
+      const pr = Math.min(.92, .5 + (getOvr(p) - 62) * .015);   // 実力のある選手ほど多くのクラブが欲しがる
+      if (rnd() < pr) { dest.roster.push(p); p.ct = y + randint(1, 4); signed = true; }
+    }
+    if (!signed) G.freeAgents.push(p);
   }
   G.ctNotice = null;
-  // 他クラブの契約満了選手（移籍金なしで獲得できる）
-  G.freeAgents = [];
-  for (const t of shuffle(G.teams.filter(t => t !== m && t.roster.length > 22)).slice(0, 14)) {
-    const c = t.roster.filter(p => !p.retired && p.age >= 24 && p.age <= 33);
-    if (!c.length) continue;
-    const p = choice(c); t.roster.splice(t.roster.indexOf(p), 1); p.ct = null; p.wage = null;
-    G.freeAgents.push(p);
-  }
 }
-// 契約の画面
+// 契約更新の交渉（合意したら反映）：契約年数は「今季を含めて years 年」
+function ctSign(p, wage, years, satUp) {
+  p.wage = wage; p.ct = G.season_year + years - 1; p.sat = clamp(Math.max(p.sat ?? 70, 50) + satUp, 0, 100); p.req = false;
+}
+// 交渉の余地の目安（性格で変わる最低ラインの説明）
+const CT_FLOOR_TXT = { "野心家": "ほとんどなし（ほぼ要求額どおり）", "忠誠心": "大きい（要求額より安くできる）", "プロ意識": "ふつう", "気分屋": "ふつう", "リーダー": "ふつう", "問題児": "ふつう" };
+// 契約更新の画面
+const CT_RATES = [80, 85, 90, 95, 100];   // 提示率（要求額に対する%）
 SHEETS.contracts = s => {
   ensureContracts();
   const m = me(), list = active(m).slice().sort((a, b) => ctLeft(a) - ctLeft(b) || getOvr(b) - getOvr(a));
+  const expN = list.filter(p => ctLeft(p) <= 1).length;
   const sel = s.p;
   if (sel) {
-    const dem = wageDemand(sel), yrs = sel.age >= 33 ? [1, 2] : sel.age >= 30 ? [1, 2, 3] : [1, 2, 3, 4, 5];
+    const yrs = Array.from({ length: ctMaxYears(sel) }, (_, i) => i + 1);
     const refuse = perOf(sel) === "野心家" && (sel.sat < 45 || m.division === 2) && getOvr(sel) >= xiAvg(m) + 2;   // 移籍希望の選手も、条件しだいで応じる
-    s.yr = s.yr && yrs.includes(s.yr) ? s.yr : yrs[Math.min(1, yrs.length - 1)]; s.rate = s.rate || 100;
-    const offer = Math.round(dem * s.rate / 100 / 10) * 10, chance = ctChance(sel, s.rate, s.yr);
+    s.yr = s.yr && yrs.includes(s.yr) ? s.yr : yrs[Math.min(1, yrs.length - 1)];
+    s.rate = CT_RATES.includes(s.rate) ? s.rate : 100;
+    const dem = wageDemand(sel, s.yr), floorW = wageFloor(sel, s.yr), offer = Math.round(dem * s.rate / 100 / 10) * 10;
     const chip = (k, v, l) => `<button class="${s[k] === v ? "on" : ""}" data-act="ct-set" data-arg="${k}:${v}">${l}</button>`;
-    return { title: `📝 ${h(sel.name)} と契約交渉`, body: `<dl class="kv"><dt>年齢</dt><dd>${sel.age}歳 · ${dpsOf(sel)[0]} · 総合${getOvr(sel)}</dd><dt>性格</dt><dd>${perOf(sel)}</dd><dt>満足度</dt><dd>${Math.round(sel.sat ?? 70)}</dd><dt>今の週給</dt><dd>${yen(sel.wage || baseWage(sel))}</dd><dt>契約</dt><dd>${ctLeft(sel) <= 1 ? "今季まで" : `残り${ctLeft(sel)}シーズン`}</dd><dt>要求する週給</dt><dd><b>${yen(dem)}</b></dd></dl>
-      ${refuse ? `<p class="bad">${h(sel.name)}は交渉に応じていません（もっと上のクラブでの挑戦を望んでいます）。満足度が上がれば話を聞いてくれるかもしれません。</p>`
-        : `<h3 class="sh">延長する年数</h3><div class="chiprow">${yrs.map(y => chip("yr", y, `${y}年`)).join("")}</div>
-          <h3 class="sh">提示する週給</h3><div class="chiprow">${[90, 100, 110, 120].map(r => chip("rate", r, `${r}%`)).join("")}</div>
-          <p>提示：週給 <b>${yen(offer)}</b> · ${s.yr}年延長　<span class="muted small">合意の見込み：${chance >= .8 ? "高い" : chance >= .5 ? "五分五分" : "低い"}</span></p>
-          ${sel.ctNo === G.date ? `<p class="bad small">今日はもう断られました。明日以降に、条件を上げてもう一度提示できます。</p>` : `<button class="btn primary wide" data-act="ct-offer">この条件で提示する</button>`}`}
-      <button class="btn ghost wide sm" data-act="ct-back">一覧へ戻る</button>` };
+    const look = offer >= floorW ? `<b class="good">合意できる見込み</b>` : offer >= floorW * .8 ? `<b>交渉次第（先方から条件が提示されます）</b>` : `<b class="bad">拒否されそう</b>`;
+    const cnt = s.counter && s.counter.yr === s.yr && s.counter.wage === floorW ? s.counter : null;
+    const body = refuse
+      ? `<p class="bad">${h(sel.name)}は交渉に応じていません（もっと上のクラブでの挑戦を望んでいます）。満足度が上がれば話を聞いてくれるかもしれません。</p>`
+      : cnt ? `<div class="confirm"><p>${h(sel.name)}：「週${yen(cnt.wage)}・今季を含めて${cnt.yr}年契約ならサインします」</p><p class="muted small">これが先方の最低ラインのようです。</p><div class="row2"><button class="btn ghost" data-act="ct-decline">断る</button><button class="btn primary" data-act="ct-accept">この条件でサインする</button></div></div>`
+      : `<h3 class="sh">契約年数</h3><div class="chiprow">${yrs.map(y => chip("yr", y, y === 1 ? "1年（今季まで）" : `${y}年`)).join("")}</div>
+        <h3 class="sh">提示する週給（要求額に対する割合）</h3><div class="chiprow">${CT_RATES.map(r => chip("rate", r, `${r}%<br><small>${yen(Math.round(dem * r / 100 / 10) * 10)}</small>`)).join("")}</div>
+        <p>提示：週給 <b>${yen(offer)}</b> · 今季を含めて${s.yr}年契約 <span class="muted small">（要求額 ${yen(dem)}）</span></p>
+        <p>合意の見込み：${look}${sel.req ? `<span class="muted small">（😠移籍希望のため、要求額を下回る提示には応じません）</span>` : ""}</p>
+        ${sel.ctNo === G.date ? `<p class="bad small">今日はもう断られました。明日以降に、条件を上げてもう一度提示できます。</p>` : `<button class="btn primary wide" data-act="ct-offer">この条件で提示する</button>`}`;
+    return { title: `📝 ${h(sel.name)} と契約更新`, body: `<dl class="kv"><dt>年齢</dt><dd>${sel.age}歳 · ${dpsOf(sel)[0]} · 総合${getOvr(sel)}</dd><dt>性格</dt><dd>${perOf(sel)}（値切れる余地：${CT_FLOOR_TXT[perOf(sel)] || "ふつう"}）</dd><dt>満足度</dt><dd>${Math.round(sel.sat ?? 70)}${sel.req ? "（移籍を希望）" : ""}</dd><dt>今の週給</dt><dd>${yen(sel.wage || baseWage(sel))}</dd><dt>契約</dt><dd>${ctLeft(sel) <= 1 ? "今季まで" : `残り${ctLeft(sel)}シーズン`}</dd></dl>${body}<button class="btn ghost wide sm" data-act="ct-back">一覧へ戻る</button>` };
   }
-  return { title: "📝 契約", body: `<p class="muted small">契約が今季までの選手は、更新しないとシーズン終了で退団します（移籍金は入りません）。性格や満足度で要求額が変わります。</p>
+  return { title: "📝 契約更新", body: `<p class="muted small">契約が今季までの選手は、更新しないとシーズン終了で退団します（フリーエージェントになり、移籍金は入りません）。要求額はクラブの給与相場・性格・満足度・契約年数で決まります。</p>
+    <p class="muted small">週給総額 <b>${yen(teamSalary(m))}</b> ／ 見込み週収入 <b>${yen(Math.round(incomeEst(m)))}</b>${expN ? ` ／ <b class="bad">今季まで ${expN}人</b>` : ""}</p>
     <ul class="ctlist">${list.map(p => `<li class="${ctLeft(p) <= 1 ? "exp" : ""}"><button data-act="ct-open" data-arg="${m.roster.indexOf(p)}"><span class="pos pos-${p.pos}">${posTxt(p)}</span><b>${h(p.name)}</b><small>${p.age}歳 · ${perOf(p)} · 満足度 ${Math.round(p.sat ?? 70)}${p.req ? " · 😠移籍希望" : ""}</small><em>${ctLeft(p) <= 1 ? "今季まで" : `残り${ctLeft(p)}年`}<br>${yen(p.wage || baseWage(p))}/週</em></button></li>`).join("")}</ul>` };
 };
 Object.assign(ACTIONS, {
-  "ct-open"(i) { topSheet().p = me().roster[Number(i)]; renderSheet(); },
-  "ct-back"() { topSheet().p = null; renderSheet(); },
-  "ct-set"(a) { const [k, v] = a.split(":"); topSheet()[k] = Number(v); renderSheet(); },
+  "ct-open"(i) { const s = topSheet(); s.p = me().roster[Number(i)]; s.counter = null; renderSheet(); },
+  "ct-back"() { const s = topSheet(); s.p = null; s.counter = null; renderSheet(); },
+  "ct-set"(a) { const [k, v] = a.split(":"); const s = topSheet(); s[k] = Number(v); if (k === "yr") s.counter = null; renderSheet(); },
   "ct-offer"() {
     const s = topSheet(), p = s.p; if (!p || p.ctNo === G.date) return;
-    const dem = wageDemand(p), w = Math.round(dem * s.rate / 100 / 10) * 10;
-    if (rnd() < ctChance(p, s.rate, s.yr)) {
-      p.wage = w; p.ct = Math.max(p.ct ?? G.season_year, G.season_year) + s.yr; p.sat = clamp(Math.max(p.sat ?? 70, 50) + (s.rate >= 110 ? 14 : 10), 0, 100); p.req = false;
-      toast(`${p.name} と契約を更新しました（${s.yr}年延長・週${yen(w)}）`, "good"); s.p = null; s.rate = 100;
+    const yrs = Array.from({ length: ctMaxYears(p) }, (_, i) => i + 1), yr = yrs.includes(s.yr) ? s.yr : 1;
+    const dem = wageDemand(p, yr), floorW = wageFloor(p, yr), w = Math.round(dem * (s.rate || 100) / 100 / 10) * 10;
+    if (w >= floorW) {
+      ctSign(p, w, yr, w >= dem ? 12 : 8);
+      toast(`${p.name} と契約を更新しました（今季を含めて${yr}年・週${yen(w)}）`, "good"); s.p = null; s.counter = null;
+    } else if (w >= floorW * .8) {
+      s.counter = { wage: floorW, yr };   // カウンター：「週◯円ならサインする」（シート内に大きく表示するのでトーストは出さない）
     } else {
-      p.ctNo = G.date; p.sat = clamp((p.sat ?? 70) - 3, 0, 100);
+      p.ctNo = G.date; p.sat = clamp((p.sat ?? 70) - 3, 0, 100); s.counter = null;
       toast(`${p.name} は条件に納得しませんでした`, "bad");
     }
     persist(); renderSheet(); render();
   },
+  "ct-accept"() {
+    const s = topSheet(), p = s.p, c = s.counter; if (!p || !c) return;
+    ctSign(p, c.wage, c.yr, 8); s.p = null; s.counter = null;
+    toast(`${p.name} と契約を更新しました（今季を含めて${c.yr}年・週${yen(c.wage)}）`, "good");
+    persist(); renderSheet(); render();
+  },
+  "ct-decline"() { const s = topSheet(); s.counter = null; renderSheet(); },
   "ct-from-player"(i) { openSheet({ kind: "contracts", p: me().roster[Number(i)] }); },
 });
-// 契約更新の合意の見込み：提示額（要求の何%か）・性格・満足度・年齢・年数
-function ctChance(p, rate, yr) {
-  let c = rate >= 120 ? .97 : rate >= 110 ? .9 : rate >= 100 ? .78 : .4;
-  const per = perOf(p);
-  if (per === "忠誠心") c += .12; if (per === "野心家") c -= .12; if (per === "問題児") c -= .08;
-  if (p.req) c -= .25;   // 移籍を希望している選手は説得が難しい（合意すれば希望を取り下げる）
-  c += ((p.sat ?? 70) - 60) / 200;
-  if (p.age >= 31) c += .08 + (yr >= 2 ? .05 : 0);   // ベテランは長い契約を喜ぶ
-  else if (p.age <= 23 && yr >= 4) c -= .06;          // 若手は長く縛られるのを嫌う
-  return clamp(c, .03, .98);
-}
 function ctBadge(p) {
   if (!p || me().roster.indexOf(p) < 0 || p.ct == null) return "";
   return `${ctLeft(p) <= 1 ? `<em class="bad">📝今季まで</em> · ` : ""}${p.req ? `<em class="bad">😠移籍希望</em> · ` : ""}`;
 }
 function perRows(p) {
   const mine = me().roster.includes(p);
-  return `<dt>性格</dt><dd>${perOf(p)}<small class="muted">（${PER(p).desc}）</small></dd>${mine && p.ct != null ? `<dt>契約</dt><dd>${ctLeft(p) <= 1 ? "今季まで" : `残り${ctLeft(p)}シーズン`} · 週給 ${yen(p.wage || baseWage(p))}</dd><dt>満足度</dt><dd>${Math.round(p.sat ?? 70)}${p.req ? "（移籍を希望）" : ""}</dd>` : ""}`;
+  return `<dt>性格</dt><dd>${perOf(p)}<small class="muted">（${PER(p).desc}）</small></dd>${mine && p.ct != null ? `<dt>契約</dt><dd>${ctLeft(p) <= 1 ? "今季まで" : `残り${ctLeft(p)}シーズン`} · 週給 ${yen(p.wage || baseWage(p))}</dd><dt>満足度</dt><dd>${Math.round(p.sat ?? 70)}${p.req ? "（移籍を希望）" : ""}</dd>` : !mine && ctFinal(p) ? `<dt>契約</dt><dd class="bad">今季まで（1月の移籍期間ならボスマン交渉で移籍金0）</dd>` : ""}`;
 }
 
 // =====================================================================
@@ -8374,8 +8454,10 @@ SHEETS.player = s => {
   if (s.mode || !t || t === me()) return c;
   const b = bidOf(p);
   const st = b ? { wait: "回答待ち", counter: "クラブから上乗せの要求あり", club_no: "クラブが断りました", player_no: "選手が断りました", done: "獲得しました", cancel: "取り下げました" }[b.status] : null;
-  c.foot = !inWindow() ? `<p class="muted small">獲得オファーは移籍期間（7・8月と1月）だけ出せます。</p>`
+  const bos = ctBosman(p);   // 契約が今季までの選手は、1月ならボスマン交渉（移籍金0＋契約金）
+  c.foot = !inWindow() ? `<p class="muted small">獲得オファーは移籍期間（7・8月と1月）だけ出せます。${bos ? "（契約が今季までの選手は、1月ならボスマン交渉で移籍金0で獲得できます）" : ""}</p>`
     : b ? `<p class="small">この移籍期間のオファー：<b>${st}</b></p>`
+    : bos ? `<button class="btn primary wide" data-act="sheet" data-arg="bid">ボスマン交渉をする（移籍金0）</button>`
     : `<button class="btn primary wide" data-act="sheet" data-arg="bid">獲得オファーを出す</button>`;
   return c;
 };
@@ -8383,22 +8465,26 @@ SHEETS.bid = s => {
   const prev = T.sheets[T.sheets.length - 2], p = s.p || (prev && prev.p); s.p = p;
   const t = teamOfP(p), m = me(); if (!p || !t) return { title: "獲得オファー", body: "<p>選手が見つかりません。</p>" };
   s.rate = s.rate ?? 1; s.years = s.years ?? (p.age <= 24 ? 4 : p.age <= 29 ? 3 : 2);
-  const fee = Math.round(p.value * s.rate / 100) * 100, wage = wageDemand(p);
-  const full = m.roster.length >= MAX_ROSTER, poor = m.money < fee;
-  return { title: `📨 ${h(p.name)} 獲得オファー`, body: `<dl class="kv"><dt>所属</dt><dd>${h(t.name)}（${h(teamLeagueName(t))}）</dd><dt>市場価値</dt><dd>${yen(p.value)}</dd><dt>性格</dt><dd>${perOf(p)}</dd><dt>要求する週給</dt><dd>${yen(wage)}</dd></dl>
-    <h3 class="sh">移籍金</h3><div class="chiprow">${BID_RATES.map(r => `<button class="${s.rate === r ? "on" : ""}" data-act="bid-rate" data-arg="${r}">${Math.round(r * 100)}%<br><small>${yen(Math.round(p.value * r / 100) * 100)}</small></button>`).join("")}</div>
+  const bos = ctBosman(p);   // 契約が今季まで（1月）：移籍金0・契約金（市場価値の25%）で選手と交渉
+  const fee = bos ? 0 : Math.round(p.value * s.rate / 100) * 100, bonus = bos ? faBonus(p, null) : 0;
+  const wage = wageDemand(p, s.years);
+  const full = m.roster.length >= MAX_ROSTER, poor = m.money < (bos ? bonus : fee);
+  return { title: `📨 ${h(p.name)} ${bos ? "ボスマン交渉" : "獲得オファー"}`, body: `<dl class="kv"><dt>所属</dt><dd>${h(t.name)}（${h(teamLeagueName(t))}）</dd><dt>市場価値</dt><dd>${yen(p.value)}${bos ? "（契約が今季までのためボスマン対象）" : ""}</dd><dt>性格</dt><dd>${perOf(p)}</dd><dt>要求する週給</dt><dd>${yen(wage)}</dd>${bos ? `<dt>契約金</dt><dd><b>${yen(bonus)}</b>（市場価値の25%）</dd>` : ""}</dl>
     <h3 class="sh">契約年数</h3><div class="chiprow">${[1, 2, 3, 4, 5].map(y => `<button class="${s.years === y ? "on" : ""}" data-act="bid-years" data-arg="${y}">${y}年</button>`).join("")}</div>
-    <p class="muted small">回答は1〜3日後に届きます。クラブが合意すると、次に選手本人が判断します（性格・クラブの格・出場機会）。同じ選手へのオファーは移籍期間に1回までです。</p>`,
-    foot: full ? `<p class="bad">登録人数が上限（${MAX_ROSTER}人）です。</p>` : poor ? `<p class="bad">資金が足りません（必要 ${yen(fee)}）。</p>` : `<button class="btn primary wide" data-act="bid-go">${yen(fee)}・${s.years}年契約でオファーを出す</button>` };
+    ${bos ? `<p class="muted small"><b>ボスマン交渉</b>：契約が今季までの選手なので移籍金はかかりません。選手への契約金 <b>${yen(bonus)}</b>（市場価値の25%）と、上の年数の契約での週給 <b>${yen(wage)}</b> を提示します。回答は1〜3日後、選手本人が条件に納得すれば加入します（同じ選手へのオファーは移籍期間に1回まで）。</p>`
+      : `<h3 class="sh">移籍金</h3><div class="chiprow">${BID_RATES.map(r => `<button class="${s.rate === r ? "on" : ""}" data-act="bid-rate" data-arg="${r}">${Math.round(r * 100)}%<br><small>${yen(Math.round(p.value * r / 100) * 100)}</small></button>`).join("")}</div>
+         <p class="muted small">回答は1〜3日後に届きます。クラブが合意すると、次に選手本人が判断します（性格・クラブの格・出場機会）。同じ選手へのオファーは移籍期間に1回までです。契約が今季までの選手は、1月の移籍期間なら移籍金0のボスマン交渉ができます。</p>`}`,
+    foot: full ? `<p class="bad">登録人数が上限（${MAX_ROSTER}人）です。</p>` : poor ? `<p class="bad">資金が足りません（必要 ${yen(bos ? bonus : fee)}）。</p>` : bos ? `<button class="btn primary wide" data-act="bid-go">契約金 ${yen(bonus)}・${s.years}年契約でオファーを出す</button>` : `<button class="btn primary wide" data-act="bid-go">${yen(fee)}・${s.years}年契約でオファーを出す</button>` };
 };
 Object.assign(ACTIONS, {
   "bid-rate"(r) { topSheet().rate = Number(r); renderSheet(); },
   "bid-years"(y) { topSheet().years = Number(y); renderSheet(); },
   "bid-go"() {
     const s = topSheet(), p = s.p, t = teamOfP(p), m = me(); if (!p || !t || !inWindow() || bidOf(p)) return;
-    const fee = Math.round(p.value * s.rate / 100) * 100; if (m.money < fee) return;
-    (G.bids = G.bids || []).push({ uid: uidOf(p), ti: G.teams.indexOf(t), name: p.name, club: t.name, fee, years: s.years, wage: wageDemand(p), due: addDays(G.date, randint(1, 3)), status: "wait", win: winKey() });
-    persist(); closeSheet(); renderSheet(); render(); toast(`${p.name} への獲得オファーを出しました（${yen(fee)}）`, "good");
+    const bos = ctBosman(p), bonus = bos ? faBonus(p, null) : 0;
+    const fee = bos ? 0 : Math.round(p.value * s.rate / 100) * 100; if (m.money < (bos ? bonus : fee)) return;
+    (G.bids = G.bids || []).push({ uid: uidOf(p), ti: G.teams.indexOf(t), name: p.name, club: t.name, fee, bonus, bos: bos ? 1 : 0, years: s.years, wage: wageDemand(p, s.years), due: addDays(G.date, randint(1, 3)), status: "wait", win: winKey() });
+    persist(); closeSheet(); renderSheet(); render(); toast(bos ? `${p.name} にボスマン交渉のオファーを出しました（契約金 ${yen(bonus)}）` : `${p.name} への獲得オファーを出しました（${yen(fee)}）`, "good");
   },
   "bid-yes"(i) { const b = G.bids[Number(i)]; if (b && b.status === "counter") { b.fee = b.counter; playerDecides(b); persist(); render(); } },
   "bid-no"(i) { const b = G.bids[Number(i)]; if (b) { b.status = "cancel"; G.day.logs.push(L(`📨 ${b.name} の獲得をあきらめました。`)); persist(); render(); } },
@@ -8408,6 +8494,7 @@ const bidPlayer = b => { const t = G.teams[b.ti]; return t && t.roster.find(p =>
 function clubDecides(b) {
   const t = G.teams[b.ti], p = bidPlayer(b);
   if (!p) { b.status = "club_no"; return L(`📨 ${b.name} はすでに ${b.club} にいませんでした。オファーは取り下げられました。`); }
+  if (b.bos) return playerDecides(b);   // 契約が今季までの選手はボスマン交渉：クラブの拒否権はなく選手本人との交渉へ
   if (t.roster.filter(q => !q.retired).length <= 18) { b.status = "club_no"; return L(`📨 ${b.club} は選手が足りないため、${b.name} の放出を断りました。`, "bad"); }
   const order = t.roster.filter(q => !q.retired).sort((a, c) => getOvr(c) - getOvr(a)), rk = order.indexOf(p);
   let need = rk < 3 ? 1.7 : rk < 11 ? 1.35 : 1.0;
@@ -8423,17 +8510,18 @@ function playerDecides(b) {
   if (!p) { b.status = "club_no"; return L(`📨 ${b.name} はすでに移籍していました。`); }
   const diff = clubLevel(m) - clubLevel(t), per = perOf(p);
   const rivals = m.roster.filter(q => !q.retired && q.pos === p.pos && getOvr(q) > getOvr(p)).length;
+  const cost = (b.fee || 0) + (b.bonus || 0);   // ボスマンは移籍金0＋契約金
   let sc = 50 + diff * (per === "野心家" ? 3 : 1.5) - (per === "忠誠心" ? 18 : 0) - (rivals >= 2 ? 12 : rivals === 1 ? 4 : 0) + randint(-10, 10);
   let log;
-  if (sc < 40) { b.status = "player_no"; log = L(`📨 ${b.club} は合意しましたが、${b.name} 本人が移籍を断りました（${per === "忠誠心" ? "今のクラブへの思いが強い" : rivals >= 2 ? "出場機会に不安がある" : "クラブの格に魅力を感じなかった"}）。`, "bad"); }
-  else if (m.money < b.fee) { b.status = "club_no"; log = L(`📨 ${b.name} の獲得は合意しましたが、資金が足りず成立しませんでした。`, "bad"); }
+  if (sc < 40) { b.status = "player_no"; log = L(`📨 ${b.bos ? `${b.name} とのボスマン交渉でしたが、本人が移籍を断りました` : `${b.club} は合意しましたが、${b.name} 本人が移籍を断りました`}（${per === "忠誠心" ? "今のクラブへの思いが強い" : rivals >= 2 ? "出場機会に不安がある" : "クラブの格に魅力を感じなかった"}）。`, "bad"); }
+  else if (m.money < cost) { b.status = "club_no"; log = L(`📨 ${b.name} の獲得は合意しましたが、資金が足りず成立しませんでした。`, "bad"); }
   else if (m.roster.length >= MAX_ROSTER) { b.status = "club_no"; log = L(`📨 ${b.name} の獲得は合意しましたが、登録人数が上限のため成立しませんでした。`, "bad"); }
   else {
-    t.roster.splice(t.roster.indexOf(p), 1); m.roster.push(p); m.money -= b.fee; t.money += b.fee;
+    t.roster.splice(t.roster.indexOf(p), 1); m.roster.push(p); m.money -= cost; t.money += (b.fee || 0);
     p.ct = G.season_year + b.years - 1; p.wage = b.wage; p.sat = 75; p.req = false; p.rk = careerNow(p);
-    G.news.unshift({ date: G.date, name: p.name, pos: p.pos, age: p.age, ovr: getOvr(p), from: t.name, to: m.name, fee: b.fee });
+    G.news.unshift({ date: G.date, name: p.name, pos: p.pos, age: p.age, ovr: getOvr(p), from: t.name, to: m.name, fee: b.fee || 0 });
     b.status = "done"; T.starters = null; if (T.market) T.market = T.market.filter(x => x.player !== p);
-    log = L(`✅ ${b.name} が ${t.name} から加入しました！（移籍金 ${yen(b.fee)}・${b.years}年契約・週給 ${yen(b.wage)}）`, "good");
+    log = L(b.bos ? `✅ ${b.name} が ${t.name} からボスマンで加入しました！（契約金 ${yen(b.bonus)}・${b.years}年契約・週給 ${yen(b.wage)}）` : `✅ ${b.name} が ${t.name} から加入しました！（移籍金 ${yen(b.fee)}・${b.years}年契約・週給 ${yen(b.wage)}）`, "good");
   }
   G.day.logs.push(log); G.bidNews = true;
   return null;
@@ -8817,7 +8905,7 @@ function marqueeWeekly() {
     const b = bigBuyer(t, p.value * 1.3, { minUp: 1, minMoney: 60000, pos: p.pos });
     if (!b) continue;
     const fee = Math.round(p.value * uniform(1.2, 1.6) / 100) * 100;
-    t.roster.splice(t.roster.indexOf(p), 1); b.roster.push(p); b.money -= fee; t.money += fee; p.ct = randint(2, 5);
+    t.roster.splice(t.roster.indexOf(p), 1); b.roster.push(p); b.money -= fee; t.money += fee; p.ct = G.season_year + randint(1, 4);
     x.st = "gone"; x.to = b.name; G.day.mqHit = true;
     G.day.logs.push(L(`📰 移籍速報：目玉の ${x.name} が ${t.name} から ${b.name} へ（移籍金 ${yen(fee)}）`, "head"));
   }
@@ -8980,7 +9068,7 @@ function after4(f, a, home, isCup, st) {
 }
 
 // ===== 長期プレイの調整（200年検証から） =====
-// 1) お金：給料の相場（wageScale）・施設の維持費・スタッフで、ビッグクラブでも黒字が少しずつになるようにした
+// 1) お金：給料の相場（wageLevel）・施設の維持費・スタッフで、ビッグクラブでも黒字が少しずつになるようにした
 // 2) AIのクラブの連覇：主力が他国のクラブに引き抜かれやすくなる
 function dynastyCheck() {
   const m = me(), out = [];
@@ -8998,7 +9086,7 @@ function dynastyCheck() {
       const b = rnd() < .6 ? bigBuyer(ch, p.value, { abroad: true, minUp: -1.5, pos: p.pos }) : bigBuyer(ch, p.value, { minUp: -8, pos: p.pos, only: standings(1, c.id).slice(1, 5) });
       if (!b) continue;
       const fee = Math.round(p.value * uniform(1.1, 1.4) / 100) * 100;
-      ch.roster.splice(ch.roster.indexOf(p), 1); b.roster.push(p); b.money -= fee; ch.money += fee; p.ct = randint(2, 5);
+      ch.roster.splice(ch.roster.indexOf(p), 1); b.roster.push(p); b.money -= fee; ch.money += fee; p.ct = G.season_year + randint(1, 4);
       out.push(`${p.name}（${ch.name}→${b.name}）`);
     }
     // 同じリーグの2〜5位も本気で補強する
@@ -9132,9 +9220,9 @@ SHEETS.fa = s => {
   const prev = T.sheets[T.sheets.length - 2], p = s.p || (prev && prev.p), it = s.it || (prev && T.market && T.market[prev.idx]); s.p = p; s.it = it;
   if (!p || !it) return { title: "契約交渉", body: "<p>選手が見つかりません。</p>" };
   const m = me(); s.rate = s.rate || 100; s.yr = s.yr || (p.age <= 24 ? 4 : p.age <= 29 ? 3 : 2);
-  const bonus = faBonus(p, it), w = Math.round(wageDemand(p) * s.rate / 100 / 10) * 10, ch = faChance(p, s.rate, it);
+  const bonus = faBonus(p, it), dem = wageDemand(p, s.yr), w = Math.round(dem * s.rate / 100 / 10) * 10, ch = faChance(p, s.rate, it);
   const chip = (k, v, l) => `<button class="${s[k] === v ? "on" : ""}" data-act="fa-set" data-arg="${k}:${v}">${l}</button>`;
-  return { title: `🤝 ${h(p.name)} と契約交渉`, body: `<dl class="kv"><dt>年齢</dt><dd>${p.age}歳 · ${dpsOf(p)[0]} · 総合${getOvr(p)}</dd><dt>性格</dt><dd>${perOf(p)}</dd><dt>契約金</dt><dd><b>${yen(bonus)}</b>${it.legend ? "（争奪戦）" : ""}</dd><dt>要求する週給</dt><dd>${yen(wageDemand(p))}</dd></dl>
+  return { title: `🤝 ${h(p.name)} と契約交渉`, body: `<dl class="kv"><dt>年齢</dt><dd>${p.age}歳 · ${dpsOf(p)[0]} · 総合${getOvr(p)}</dd><dt>性格</dt><dd>${perOf(p)}</dd><dt>契約金</dt><dd><b>${yen(bonus)}</b>${it.legend ? "（争奪戦）" : ""}</dd><dt>要求する週給</dt><dd>${yen(dem)}</dd></dl>
     <h3 class="sh">契約年数</h3><div class="chiprow">${[1, 2, 3, 4, 5].map(y => chip("yr", y, `${y}年`)).join("")}</div>
     <h3 class="sh">提示する週給</h3><div class="chiprow">${[90, 100, 110, 120].map(r => chip("rate", r, `${r}%`)).join("")}</div>
     <p>提示：契約金 <b>${yen(bonus)}</b> · 週給 <b>${yen(w)}</b> · ${s.yr}年　<span class="muted small">合意の見込み：${ch >= .75 ? "高い" : ch >= .45 ? "五分五分" : "低い"}</span></p>
@@ -9148,7 +9236,7 @@ Object.assign(ACTIONS, {
     const bonus = faBonus(p, it); if (m.money < bonus || m.roster.length >= MAX_ROSTER) return;
     uidOf(p);
     (G.bids = G.bids || []).push({ fa: 1, uid: p.uid, legendId: it.legend ? p.legend : null, name: p.name, club: "無所属", fee: bonus, years: s.yr, rate: s.rate,
-      wage: Math.round(wageDemand(p) * s.rate / 100 / 10) * 10, due: addDays(G.date, randint(1, 2)), status: "wait", win: winKey() });
+      wage: Math.round(wageDemand(p, s.yr) * s.rate / 100 / 10) * 10, due: addDays(G.date, randint(1, 2)), status: "wait", win: winKey() });
     T.sheets.pop(); persist(); renderSheet(); render(); toast(`${p.name} に契約を提示しました（回答は1〜2日後）`, "good");
   },
 
