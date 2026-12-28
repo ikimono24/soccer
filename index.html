@@ -2349,7 +2349,7 @@ function teamTraining(team, kind) {
     if (p.legend || p.reborn != null) { const r = legendGrowth(p, .1 * it.xp * (tired ? .4 : 1) * (mentor && p.age <= 21 ? MENTOR_MUL : 1)); if (r) logs0.push(r); continue; }
     const s = nextFocusSkill(p);
     if (!s) { maxed.push(p); continue; }
-    const gain = TRAIN_BASE_XP * it.xp * ageXp(p.age) * ovrTaper(getOvr(p)) * gymXp(gym) * (tired ? .4 : 1) * (.8 + rnd() * .4) * (mentor && p.age <= 21 ? MENTOR_MUL : 1) * (typeof perXp === "function" ? perXp(p) : 1) * (p.age <= 23 ? 1 + .1 * staffLv(team, "dev") : 1) * (p.pos === "GK" ? .6 : 1);   // GKは総合値に効く能力が少ないので伸びを抑える
+    const gain = TRAIN_BASE_XP * it.xp * ageXp(p.age) * ovrTaper(getOvr(p)) * gymXp(gym) * (tired ? .4 : 1) * (.8 + rnd() * .4) * (mentor && p.age <= 21 ? MENTOR_MUL : 1) * (typeof perXp === "function" ? perXp(p) : 1) * (p.age <= 23 ? 1 + .1 * staffLv(team, "dev") : 1) * (p.pos === "GK" ? .35 : 1);   // GKは総合値に効く能力が少なく3能力だけで頭打ちになるので、伸びを抑える（外野と到達時期をそろえる）
     p.txp = (p.txp || 0) + gain;
     while (p.txp >= 100) {
       p.txp -= 100;
@@ -2368,7 +2368,7 @@ function teamTraining(team, kind) {
 }
 
 // ---------- ライバル運営（毎週日曜・全クラブ） ----------
-const AI_TRAIN_DAYS = 2;
+const AI_TRAIN_DAYS = 3;
 const aiGym = t => Math.max((t.facilities || {}).training || 1, t.tier === 1 ? 6 : t.tier === 2 ? 4 : 3);   // 他クラブの練習施設（クラブの格で決まる）
 const REBORN_AI_GROW = .5;   // 他クラブの若手レジェンド・転生選手が1週間に伸びる確率の目安
 function simulateRivalManagement() {
@@ -2385,7 +2385,7 @@ function simulateRivalManagement() {
       if (p.pk && p.age <= 25) { fictionalGrowth(p, REBORN_AI_GROW * 1.6 * mm(p)); continue; }
       // ほかの選手も、自クラブと同じ考え方で将来性に向かって伸びる（毎週の練習4日ぶん・通常の強度）
       if (p.age <= 29) {
-        p.txp = (p.txp || 0) + TRAIN_BASE_XP * AI_TRAIN_DAYS * ageXp(p.age) * ovrTaper(getOvr(p)) * gymXp(aiGym(team)) * mm(p) * (p.pos === "GK" ? .6 : 1) * (.8 + rnd() * .4);
+        p.txp = (p.txp || 0) + TRAIN_BASE_XP * AI_TRAIN_DAYS * ageXp(p.age) * ovrTaper(getOvr(p)) * gymXp(aiGym(team)) * mm(p) * (p.pos === "GK" ? .35 : 1) * (.8 + rnd() * .4);
         while (p.txp >= 100) { p.txp -= 100; const s2 = nextFocusSkill(p); if (!s2) { p.txp = 0; break; } p[s2] = Math.min(99, p.potential ?? 99, p[s2] + (p.age <= 23 ? 2 : 1)); }
       }
     }
@@ -2568,11 +2568,19 @@ function getStarters(team) {
   return starters.slice(0, 11);
 }
 
-function teamStats(s) {
+// 中盤の主導権（control）・プレス（press）の基準人数（MF+FW）。フォーメーションの人数構成に左右されないよう「平均 × この人数」にそろえる
+// （合計のままだとMF+FWが多い3バック系が一方的に有利、少ない5バック系が一方的に不利になる）
+const CTRL_REF_N = 6;
+function teamStats(s, formation) {
+  const mf = s.filter(p => p.pos === "MF" || p.pos === "FW");
+  // 分母はフォーメーションのMF+FWスロット数（退場者が出ても補正が変わらないように、ピッチ上の人数ではなく形から決める）
+  const sl = formation ? slotsFor(formation) : null;
+  const want = Math.max(1, sl ? sl.filter(x => x.role === "MF" || x.role === "FW").length : mf.length);
+  const k = CTRL_REF_N / want;
   return {
-    control: sum(s.filter(p => p.pos === "MF" || p.pos === "FW").map(p => p.passing * 0.6 + p.vision * 0.4)),
+    control: k * sum(mf.map(p => p.passing * 0.6 + p.vision * 0.4)),
     // 守備側の圧力（ボールを持っていないときの主導権争いに使う）：MF・FWの運動量・タックル・位置取り
-    press: sum(s.filter(p => p.pos === "MF" || p.pos === "FW").map(p => p.workrate * 0.5 + p.tackling * 0.3 + p.positioning * 0.2)),
+    press: k * sum(mf.map(p => p.workrate * 0.5 + p.tackling * 0.3 + p.positioning * 0.2)),
     leadership: Math.max(...s.map(p => p.leadership)),
   };
 }
@@ -2591,9 +2599,9 @@ const TUNE2 = {
   offPos: .1,
   anaB: 1.2,
   markK: .5, markF: 5, finCap: 80, finSoft: .35, layK: .5, layMax: .8, skMonster: 10,   // 怪物：+25だとシーズン60点を超えるため+10に   // マークの集中・決定力の効き方（得点が1人に偏りすぎないように）
-  // 調整済み（8000試合）：平均得点 約2.7、ホーム勝 44%・引分 25%・アウェー勝 31%、0-0 約5%
-  // スタッツ（細かいプレー込み）：シュート 約25本・枠内率 約35%・CK 約10・ファウル 約22・警告 約3.5・退場 約0.17／試合
-  // 得点者 FW 66%・MF 28%・DF 5%、アシスト付き 約76%
+  // 実測（1200試合・フォーメーション正規化後。再調整時は要再計測）：平均得点 約2.9〜3.0、ホーム勝 約44%・引分 約21%・アウェー勝 約35%、0-0 約3.5%
+  // スタッツ（細かいプレー込み）：シュート 約24本・枠内率 約35%・CK 約10・ファウル 約22・警告 約3.6・退場 約0.18／試合
+  // 得点者 FW 約56%・MF 約38%・DF 約6%、アシスト付き 約76%
   midRand: 600,
   cutBase: .06,                 // ビルドアップのパスがカットされる基本確率
   dribRand: 80, dribThr: 28,    // ドリブル突破
@@ -2739,7 +2747,8 @@ function* matchGen(home, away, { verbose = false, isCup = false, myStarters = nu
   const pS = isPHome ? hS : aS;
   const pPart = isPHome ? hPart : aPart;
   let hs = 0, as = 0;
-  let hT = teamStats(hS), aT = teamStats(aS);
+  const curForm = { home: home.formation || "4-4-2", away: away.formation || "4-4-2" };   // いまのフォーメーション（采配で変わる）
+  let hT = teamStats(hS, curForm.home), aT = teamStats(aS, curForm.away);
   // 試合のスタッツ（実況に出ない細かいプレーも含む）と警告
   const MS = { home: { sh: 0, on: 0, ck: 0, fo: 0, yc: 0, rc: 0, off: 0 }, away: { sh: 0, on: 0, ck: 0, fo: 0, yc: 0, rc: 0, off: 0 } };
   const yellow = new Set(), sentOff = [];
@@ -2755,7 +2764,7 @@ function* matchGen(home, away, { verbose = false, isCup = false, myStarters = nu
     else if (rnd() < TUNE2.ycRate * (yellow.has(p) ? .35 : 1) * (typeof perCard === "function" ? perCard(p) : 1)) { kind = yellow.has(p) ? "red2" : "yellow"; yellow.add(p); MS[sd].yc++; }   // 警告を受けた選手は慎重になる
     if (kind === "red" || kind === "red2") {
       MS[sd].rc++; S_.splice(S_.indexOf(p), 1); sentOff.push(p); p.susp = (p.susp || 0) + (kind === "red" ? randint(1, 3) : 1);
-      if (sd === "home") hT = teamStats(hS); else aT = teamStats(aS);
+      if (sd === "home") hT = teamStats(hS, curForm.home); else aT = teamStats(aS, curForm.away);
     }
     return kind;
   };
@@ -2805,13 +2814,13 @@ function* matchGen(home, away, { verbose = false, isCup = false, myStarters = nu
       if (oi < 0 || !inn || pPart.has(inn)) return false;   // 一度出た選手・ピッチにいる選手は入れない
       pPart.set(inn, 2); SUBT.set(inn, min); pS[oi] = inn; SL.set(inn, SL.get(out));
       (isPHome ? hPlayed : aPlayed).push(inn);
-      if (isPHome) hT = teamStats(hS); else aT = teamStats(aS);
+      if (isPHome) hT = teamStats(hS, curForm.home); else aT = teamStats(aS, curForm.away);
       return true;
     };
     ctrl.tac = ({ formation, style, line } = {}) => {
       TAC[mySd] = Object.assign({}, TAC[mySd], style ? { style } : {}, line ? { line } : {});
-      if (formation) for (const { s, p } of formationSlots(pS, formation, false)) SL.set(p, s);
-      if (isPHome) hT = teamStats(hS); else aT = teamStats(aS);
+      if (formation) { curForm[mySd] = formation; for (const { s, p } of formationSlots(pS, formation, false)) SL.set(p, s); }
+      if (isPHome) hT = teamStats(hS, curForm.home); else aT = teamStats(aS, curForm.away);
     };
     ctrl.played = p => pPart.has(p);
     ctrl.slots = list => { for (const { p, s } of list) if (pS.includes(p)) SL.set(p, s); };   // 配置の入れ替え
@@ -3394,7 +3403,7 @@ function* matchGen(home, away, { verbose = false, isCup = false, myStarters = nu
       if (!out) continue;
       S_[S_.indexOf(out)] = ss; P_.set(out, 1); P_.set(ss, 2); SL.set(ss, SL.get(out));
       (sd === "home" ? hPlayed : aPlayed).push(ss);
-      if (sd === "home") hT = teamStats(hS); else aT = teamStats(aS);
+      if (sd === "home") hT = teamStats(hS, curForm.home); else aT = teamStats(aS, curForm.away);
       if (verbose) { yield { t: "aisub", side: sd, out, in: ss }; yield { ...ev(45, `交代（${team.name}）：${out.name} ↓ / ${ss.name} ↑　切り札のスーパーサブ投入！`, "info", 700), who: ss }; }
     }
     if (scene === 5 && verbose && playerTeam) {
@@ -3407,7 +3416,7 @@ function* matchGen(home, away, { verbose = false, isCup = false, myStarters = nu
         if (oi < 0 || !sub.in || pS.includes(sub.in)) continue;
         pPart.set(sub.out, 1); pPart.set(sub.in, 2); pS[oi] = sub.in; SL.set(sub.in, SL.get(sub.out));
         (isPHome ? hPlayed : aPlayed).push(sub.in);
-        if (isPHome) hT = teamStats(hS); else aT = teamStats(aS);
+        if (isPHome) hT = teamStats(hS, curForm.home); else aT = teamStats(aS, curForm.away);
         yield ev(45, `交代: ${sub.out.name} ↓ / ${sub.in.name} ↑`, "info", 600);
       }
       yield { t: "second", hs, as, wait: 600 };
@@ -6808,6 +6817,18 @@ const SP_TYPES = {
   national: { name: "国内企業", cost: 8000,  days: 14, min: 500,  max: 1000 },
   global:   { name: "海外企業", cost: 20000, days: 28, min: 1000, max: 1800 },
 };
+// スポンサー収入の倍率（1部/2部・順位・ファン数で変わる）。sponsorTick と費用の目安表示で共通に使う
+function sponsorMul(m) {
+  const n = standings(m.division).length, rk = myRank();
+  return (m.division === 1 ? 1 : 0.6) * (rk <= 4 ? 1.2 : rk > n - 3 ? 0.8 : 1) * fanMul(m);
+}
+// スポンサー探索の費用：クラブの規模（1部/2部・ファン数）に合わせて 0.35〜1.3倍にスケールする
+// （弱小クラブが海外企業を探して契約総額が費用を下回る「赤字案件」を防ぐ）
+function spCost(m, k) {
+  const t = SP_TYPES[k]; if (!t) return 0;
+  const scale = Math.max(0.35, Math.min(1.3, (m.division === 1 ? 1 : 0.6) * fanMul(m)));
+  return Math.round(t.cost * scale / 100) * 100;
+}
 const SP_NAMES = {
   local: [["ミドリ", "サクラ", "アオバ", "ヒカリ", "ホシノ", "カワセ", "タカミ", "ミナト", "ハルカ", "コマツバ"], ["商店", "工務店", "ベーカリー", "自動車", "電機", "運送", "不動産", "酒造", "クリニック", "珈琲"]],
   national: [["スター", "ユニオン", "ネクスト", "フロンティア", "オリオン", "ブライト", "サンライズ", "クレスト"], ["飲料", "銀行", "保険", "モバイル", "航空", "食品", "建設", "製薬"]],
@@ -6846,8 +6867,7 @@ function sponsorTick() {
   m.sp_timer -= 1;
   if (m.sp_timer > 0) return logs;
   const ty = SP_TYPES[m.sp_type] || SP_TYPES.local;
-  const n = standings(m.division).length, rk = myRank();
-  const mul = (m.division === 1 ? 1 : 0.6) * (rk <= 4 ? 1.2 : rk > n - 3 ? 0.8 : 1) * fanMul(m);   // ファンが多いクラブほど高い
+  const mul = sponsorMul(m);   // ファンが多いクラブほど高い
   m.sp_cands = [];
   for (let i = randint(2, 3); i > 0; i--) m.sp_cands.push({ name: sponsorName(m.sp_type), type: m.sp_type, weekly: Math.round(randint(ty.min, ty.max) * mul / 10) * 10, weeks: randint(12, 40) });
   m.sp_status = "READY";
@@ -6874,15 +6894,15 @@ SHEETS.sponsor = s => {
     <div class="splist">${m.sp_cands.map((x, i) => `<div class="sprow"><div><b>${h(x.name)}</b><small>${SP_TYPES[x.type].name} · ${x.weeks}週契約 · 合計${yen(x.weekly * x.weeks)}</small></div><span class="good">週${yen(x.weekly)}</span><button class="btn primary sm" data-act="sp-sign" data-arg="${i}" ${full ? "disabled" : ""}>契約</button></div>`).join("")}</div>
     <button class="btn ghost wide dangertxt" data-act="sp-discard">候補をすべて断る</button>${cur}` };
   return { title: "スポンサー探し", body: `<p>予算：<b class="${m.money < 0 ? "bad" : ""}">${yen(m.money)}</b></p>
-    <div class="splist">${Object.entries(SP_TYPES).map(([k, t]) => `<button class="act ${s.confirm === k ? "on" : ""}" data-act="sp-ask" data-arg="${k}" ${m.money < t.cost && k !== "local" ? "disabled" : ""}><b>${t.name}</b><small>費用 ${yen(t.cost)} · ${t.days}日 · 週${yen(t.min)}〜${yen(t.max)}</small></button>`).join("")}</div>
-    ${s.confirm ? `<div class="confirm"><p>${SP_TYPES[s.confirm].name}を探しますか？（${yen(SP_TYPES[s.confirm].cost)}・${SP_TYPES[s.confirm].days}日）</p><div class="row2"><button class="btn ghost" data-act="sp-ask" data-arg="">やめる</button><button class="btn primary" data-act="sp-go" data-arg="${s.confirm}">探しに行く</button></div></div>` : ""}
-    <p class="muted small">地元企業は資金が足りなくても探せます（費用は借金になります）。金額は1部リーグの目安です。2部は0.6倍、探し終えた時点の順位が4位以内なら1.2倍、下位3チームなら0.8倍になります。ファンが多いクラブほど高く（0.5〜1.6倍）なります。</p>${cur}` };
+    <div class="splist">${Object.entries(SP_TYPES).map(([k, t]) => { const cost = spCost(m, k), mu = sponsorMul(m), lo = Math.round(t.min * mu / 10) * 10, hi = Math.round(t.max * mu / 10) * 10, avg = Math.round((lo + hi) / 2 * 26 / 100) * 100; return `<button class="act ${s.confirm === k ? "on" : ""}" data-act="sp-ask" data-arg="${k}" ${m.money < cost && k !== "local" ? "disabled" : ""}><b>${t.name}</b><small>費用 ${yen(cost)} · ${t.days}日 · 週${yen(lo)}〜${yen(hi)}（12〜40週契約）</small><small>いまの条件なら期間中の合計は平均 約${yen(avg)}（費用 ${yen(cost)}）</small></button>`; }).join("")}</div>
+    ${s.confirm ? `<div class="confirm"><p>${SP_TYPES[s.confirm].name}を探しますか？（${yen(spCost(m, s.confirm))}・${SP_TYPES[s.confirm].days}日）</p><div class="row2"><button class="btn ghost" data-act="sp-ask" data-arg="">やめる</button><button class="btn primary" data-act="sp-go" data-arg="${s.confirm}">探しに行く</button></div></div>` : ""}
+    <p class="muted small">地元企業は資金が足りなくても探せます（費用は借金になります）。金額は1部リーグの目安です。2部は0.6倍、探し終えた時点の順位が4位以内なら1.2倍、下位3チームなら0.8倍になります。ファンが多いクラブほど高く（0.5〜1.6倍）なります。探索の費用もクラブの規模（1部/2部・ファン数）に合わせて0.35〜1.3倍になります。</p>${cur}` };
 };
 Object.assign(ACTIONS, {
   "sp-ask"(k) { topSheet().confirm = k || null; renderSheet(); },
   "sp-go"(k) {
-    const m = me(), t = SP_TYPES[k]; if (!t || (m.money < t.cost && k !== "local")) { toast("資金が足りません", "bad"); return; }   // 地元企業は資金が足りなくても探せる（費用は借金に）
-    m.money -= t.cost; m.sp_status = "SEARCHING"; m.sp_timer = t.days; m.sp_type = k;
+    const m = me(), t = SP_TYPES[k], cost = spCost(m, k); if (!t || (m.money < cost && k !== "local")) { toast("資金が足りません", "bad"); return; }   // 地元企業は資金が足りなくても探せる（費用は借金に）
+    m.money -= cost; m.sp_status = "SEARCHING"; m.sp_timer = t.days; m.sp_type = k;
     persist(); closeSheet(); render(); toast(`${t.name}のスポンサー探しを始めました`);
   },
   "sp-sign"(i) {
@@ -7427,7 +7447,7 @@ async function autoRun(mode) {
       if (mode === "weeks2" && (D(G.date) - D(start)) / 864e5 >= 14) { stop = "2週間進めました"; break; }
       const myMatchToday = (d.phase === "saturday" && d.isMatch && !d.played) || (d.phase === "cup" && !d.played && cupOpponent());
       if (mode === "match" && myMatchToday) { stop = "試合の日になりました"; break; }
-      if (G.autoSponsor !== false && (m.sp_status || "IDLE") === "IDLE" && !(m.sponsors || []).length) { m.money -= SP_TYPES.local.cost; m.sp_status = "SEARCHING"; m.sp_timer = SP_TYPES.local.days; m.sp_type = "local"; G.autoSpSearch = true; }
+      if (G.autoSponsor !== false && (m.sp_status || "IDLE") === "IDLE" && !(m.sponsors || []).length) { m.money -= spCost(m, "local"); m.sp_status = "SEARCHING"; m.sp_timer = SP_TYPES.local.days; m.sp_type = "local"; G.autoSpSearch = true; }
       const inj0 = new Set(keyPlayers().filter(p => p.injury_days >= 14));
       if (d.phase === "weekday") {
         const a = active(m).filter(p => !p.injury_days), c = a.reduce((x, p) => x + p.condition, 0) / Math.max(1, a.length);
@@ -7955,8 +7975,8 @@ function setTarget(force) {
   if (!force && M.tgtY === G.season_year && M.tgtClub === m.name) return;
   const lg = divTeams(m.division), n = lg.length, exp = lg.slice().sort((a, b) => xiAvg(b) - xiAvg(a)).indexOf(m) + 1;
   let t;
-  // 戦力の順位より2つ下までを目標にする（少し余裕を持たせる）
-  const half = Math.ceil(n / 2), k = exp + 2;
+  // 戦力の順位より1つ下までを目標にする（少し余裕を持たせる）
+  const half = Math.ceil(n / 2), k = exp + 1;
   if (m.division === 1) t = k <= 3 ? { text: "優勝争い（3位以内）", max: 3 } : k <= 4 ? { text: "4位以内", max: 4 } : k <= 6 ? { text: "6位以内", max: 6 } : k <= half ? { text: "上位半分", max: half } : { text: "1部残留", max: n - 3 };
   else t = k <= 6 ? { text: "昇格争い（6位以内）", max: 6 } : k <= half ? { text: "上位半分", max: half } : { text: "2部の中位以上", max: n - 4 };
   M.target = t; M.tgtY = G.season_year; M.tgtClub = m.name; M.exp = exp;
@@ -7972,7 +7992,7 @@ function confAfterMatch(f, a, isCup) {
   M.tm = (M.tm || 0) + 1;   // 今のクラブでの試合数
   // シーズン途中の解任：信頼度が低く、順位も目標から大きく離れている
   const st = myLeague();
-  if (!isCup && st.round >= 15 && M.tm >= 12 && M.conf <= 8 && myRank() > (M.target ? M.target.max + 5 : 99)) fireMe("成績不振のため、シーズン途中で解任されました");
+  if (!isCup && st.round >= 15 && M.tm >= 12 && M.conf <= 15 && myRank() > (M.target ? M.target.max + 4 : 99)) fireMe("成績不振のため、シーズン途中で解任されました");
   else if (M.conf <= 25 && !M.warned) { M.warned = true; G.day.logs.push(L("⚠️ 会長からの信頼が大きく揺らいでいます。このままでは解任もありえます…", "bad")); }
   else if (M.conf > 35) M.warned = false;
 }
@@ -7991,7 +8011,7 @@ function mgrSeasonEnd(c) {
   M.conf = clamp(Math.round(M.conf + (met ? 20 : -15)), 0, 100);
   const ev = { target: t.text, rank: my.rank, met, dRep: Math.round(dRep), rep: M.rep, conf: M.conf, notes };
   const firstYear = (M.clubs[M.clubs.length - 1] || {}).from === G.season_year;   // 就任1年目は解任しない
-  if (!met && !firstYear && my.rank > t.max + 5 && M.conf < 30) { fireMe(`目標「${t.text}」に届かず（${my.rank}位）、解任されました`, true); ev.fired = true; }
+  if (!met && !firstYear && my.rank > t.max + 5 && M.conf < 35) { fireMe(`目標「${t.text}」に届かず（${my.rank}位）、解任されました`, true); ev.fired = true; }
   else G.mgrOffers = clubOffers(false);
   if (!M.nat) G.natOffers = natOffers();
   return ev;

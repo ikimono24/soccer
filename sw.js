@@ -1,5 +1,5 @@
-// オフライン用キャッシュ（バージョン 34f2d3f2）
-const CACHE = 'soccer-m-34f2d3f2';
+// オフライン用キャッシュ（バージョン fa90095a）
+const CACHE = 'soccer-m-fa90095a';
 const CORE = ['./', './index.html',
   './icons/icon-192.png', './icons/icon-512.png', './icons/icon-maskable-512.png',
   './icons/apple-touch-icon.png', './icons/favicon.png'];
