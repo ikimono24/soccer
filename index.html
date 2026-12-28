@@ -842,6 +842,58 @@ html, body { overscroll-behavior-x: none; }
 .slot, .slot-head, .slot-sub { text-align: left; justify-content: flex-start; align-items: stretch; }
 .slot-head { align-items: center; }
 
+/* ---------- タブレット・折りたたみ端末を開いたときの広い画面（左にタブ、本文は2列） ---------- */
+@media (min-width: 760px) and (min-height: 480px) {
+  :root { --rail: calc(84px + env(safe-area-inset-left, 0px)); }
+  #app { max-width: calc(1180px + var(--rail)); padding-left: var(--rail); padding-bottom: 24px; }
+  #app:has(.nextbar) { padding-bottom: calc(100px + env(safe-area-inset-bottom, 0px)); }
+  body.title-on #app { padding-left: 0; padding-bottom: 0; }
+  .top-in { padding-left: 24px; padding-right: 24px; }
+
+  /* 左の縦タブ */
+  .tabs { top: 0; bottom: 0; left: 0; right: auto; width: var(--rail); max-width: none; margin: 0; display: flex; flex-direction: column; gap: 4px; border-top: 0; border-right: 1px solid var(--line); padding: calc(env(safe-area-inset-top, 0px) + 14px) 8px calc(env(safe-area-inset-bottom, 0px) + 10px) calc(env(safe-area-inset-left, 0px) + 8px); }
+  .tabs button { flex: none; min-height: 62px; padding: 10px 2px 9px; gap: 4px; border-radius: 12px; font-size: 11.5px; }
+  .tabs button.on { background: color-mix(in srgb, var(--pitch) 13%, transparent); }
+
+  /* 本文は2列に流す */
+  .main { display: block; column-count: 2; column-gap: 16px; padding: 16px 24px; }
+  .main > * { break-inside: avoid; margin: 0 0 16px; }
+  .main > .nextbar { margin: 0; }
+  .main:has(> .card:only-child) { column-count: 1; }
+  .main:has(> .card:only-child) > .card { max-width: 880px; margin-inline: auto; }
+
+  /* 画面下に固定するボタン */
+  .nextbar { left: var(--rail); right: 0; bottom: 0; max-width: none; display: flex; justify-content: center; padding: 10px 24px calc(10px + env(safe-area-inset-bottom, 0px)); }
+  .nextbar > .btn { width: 100%; max-width: 560px; }
+  .nextbar.trainbar { grid-template-columns: repeat(4, minmax(0, 1fr)); margin: 0; padding-left: max(24px, calc((100% - var(--rail) - 760px) / 2)); padding-right: max(24px, calc((100% - var(--rail) - 760px) / 2)); border: 0; border-top: 1px solid var(--line); border-radius: 0; box-shadow: none; }
+  #toast { bottom: calc(92px + env(safe-area-inset-bottom, 0px)); }
+
+  /* 下から出るシートは中央のダイアログに */
+  .panel { top: 0; bottom: 0; margin: auto; max-width: 760px; height: fit-content; max-height: calc(100% - 48px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px)); border-radius: 16px; box-shadow: 0 18px 60px rgba(0, 0, 0, .28); overflow: hidden; }
+  .panel-head, .panel-body, .panel-foot { padding-left: 20px; padding-right: 20px; }
+
+  /* タイトル・クラブ選択 */
+  .title-mark { padding-left: max(24px, calc((100% - 720px) / 2)); padding-right: max(24px, calc((100% - 720px) / 2)); }
+  .title-actions { max-width: 720px; }
+  .pick { max-width: 1000px; }
+  .clubs { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; border: 0; border-radius: 0; overflow: visible; }
+  .club-row, .club-row:last-child { border: 1px solid var(--line); border-radius: 10px; }
+  .pick-foot .btn { max-width: 560px; margin-inline: auto; }
+
+  /* 試合実況：左にスコアボードとピッチ、右にデータ／采配 */
+  .live-wrap { max-width: 1180px; display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr) auto auto; grid-template-areas: "board board" "pitch panel" "pitch ctl" "ticker ticker"; }
+  .live-wrap > .board { grid-area: board; }
+  .live-wrap > .lv-pitchbox { grid-area: pitch; align-self: stretch; display: flex; flex-direction: column; justify-content: center; padding: 12px 20px 6px; min-height: 0; }
+  .live-wrap > .lv-panel { grid-area: panel; min-height: 0; border-left: 1px solid var(--line); }
+  .live-wrap > .live-ctl { grid-area: ctl; border-left: 1px solid var(--line); }
+  .live-wrap > .lv-tickerbar { grid-area: ticker; }
+  #live .board-row { max-width: 860px; margin: 0 auto; }
+  #live.lv-paused .live-wrap { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr) auto; grid-template-areas: "board" "panel" "ctl"; }
+  #live.lv-paused .lv-panel, #live.lv-paused .live-ctl { border-left: 0; }
+  #live.lv-paused .ht { width: 100%; max-width: 680px; margin: 0 auto; }
+  #live.lv-paused .ht .tboard.mini { width: 100%; max-width: 520px; margin: 4px auto; }
+}
+
 </style>
 </head>
 <body>
@@ -4861,8 +4913,9 @@ const cv = () => $id("lv-pitch");
 let W = 0, H = 0, DPR = 1, PX = 0, PY = 0, PW = 0, PH = 0;
 function resize() {
   const c = cv(); if (!c) return;
+  const w = c.clientWidth; if (!w) return;   // 采配・ハーフタイム中はピッチが隠れているので、再表示したときに測り直す
   DPR = Math.min(2.5, window.devicePixelRatio || 1);
-  W = c.clientWidth; H = Math.round(W * .66);
+  W = w; H = Math.round(W * .66);
   c.width = W * DPR; c.height = H * DPR; c.style.height = H + "px";
   const mx = W * .045, my = H * .05;
   PW = W - mx * 2; PH = PW * 68 / 105; if (PH > H - my * 2) { PH = H - my * 2; PW = PH * 105 / 68; }
@@ -5058,6 +5111,8 @@ function renderFeed_unused() {
 function renderPanel() {
   const box = $id("lv-panel"); if (!box) return;
   const lv = $id("live"); if (lv) lv.classList.toggle("lv-paused", S.state === "menu" || S.state === "ht");   // 采配・ハーフタイム中はピッチの図を隠して一覧を広く
+  // 画面を回転・折りたたみ展開したとき、隠れていたピッチを再表示したら大きさを合わせ直す
+  if (S.state !== "menu" && S.state !== "ht") { const c = cv(); if (c && c.clientWidth && c.clientWidth !== W) resize(); }
   if (S.state === "menu") { box.innerHTML = menuHTML(); renderCtl(); return; }
   if (S.state === "ht") {
     box.innerHTML = `<div class="ht"><h3>ハーフタイム<small class="muted">　${S.hs}-${S.as}</small></h3>
