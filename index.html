@@ -842,6 +842,94 @@ html, body { overscroll-behavior-x: none; }
 .slot, .slot-head, .slot-sub { text-align: left; justify-content: flex-start; align-items: stretch; }
 .slot-head { align-items: center; }
 
+/* ---------- Galaxy Z Fold8 のカバー画面など、横に少し広く背が低めの画面（幅420〜639px・高さ820px以下） ---------- */
+@media (min-width: 420px) and (max-width: 639px) and (min-height: 480px) and (max-height: 820px) {
+  #app { padding-bottom: calc(64px + env(safe-area-inset-bottom, 0px)); }
+  #app:has(.nextbar) { padding-bottom: calc(126px + env(safe-area-inset-bottom, 0px)); }
+  .top-in { padding-block: 6px; }
+  .meta .money { font-size: 19px; }
+  .main { gap: 9px; padding-block: 10px; padding-left: max(12px, env(safe-area-inset-left, 0px)); padding-right: max(12px, env(safe-area-inset-right, 0px)); }
+  .card { padding: 12px; gap: 8px; }
+  .ch { font-size: 14.5px; }
+  .btn { min-height: 42px; padding: 8px 14px; font-size: 14.5px; }
+  .btn.big { min-height: 50px; font-size: 15.5px; }
+  .act { min-height: 62px; padding: 10px 11px; }
+  .act b { font-size: 14.5px; }
+  .act.sm { min-height: 54px; padding: 9px 10px; }
+  .act.sm b { font-size: 13.5px; }
+
+  /* 下タブ・練習バーを低くして本文に高さを回す */
+  .tabs button { padding: 5px 0 6px; gap: 1px; font-size: 10.5px; }
+  .ic { width: 20px; height: 20px; }
+  .nextbar { bottom: calc(48px + env(safe-area-inset-bottom, 0px)); padding: 6px max(12px, env(safe-area-inset-right, 0px)) 6px max(12px, env(safe-area-inset-left, 0px)); }
+  .nextbar .btn { min-height: 44px; }
+  .nextbar.trainbar { gap: 5px; }
+  .trainbar .btn { min-height: 44px; }
+  .trainbar .btn b { font-size: 14px; }
+  .trainbar .btn small { font-size: 10px; }
+  #toast { bottom: calc(74px + env(safe-area-inset-bottom, 0px)); }
+
+  /* ホーム：今週のカレンダー・見出しを詰める */
+  .week { padding: 8px 8px 6px; gap: 6px; }
+  .week-head { font-size: 12px; }
+  .week-days li { padding: 4px 0; }
+  .week-days b { font-size: 16px; }
+  .autobtn { min-height: 42px; padding-block: 8px; }
+  .day-hero { padding: 0 2px; gap: 10px; }
+  .day-hero .dow { width: 44px; height: 44px; font-size: 21px; }
+  .day-hero b { font-size: 17px; }
+  .day-hero small { font-size: 12px; }
+  .log { font-size: 13px; }
+
+  /* タイトル：スロットを2列に並べて画面内に収める */
+  .title-mark { padding: calc(28px + env(safe-area-inset-top, 0px)) max(16px, env(safe-area-inset-right, 0px)) 20px max(16px, env(safe-area-inset-left, 0px)); }
+  .title-mark h1 { font-size: clamp(28px, 8.4vw, 38px); }
+  .title-mark p { margin-top: 8px; font-size: 12.5px; }
+  .title-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px; align-items: stretch; padding-block: 12px 18px; padding-left: max(12px, env(safe-area-inset-left, 0px)); padding-right: max(12px, env(safe-area-inset-right, 0px)); }
+  .title-actions > p, .title-actions > input { grid-column: 1 / -1; margin: 0; }
+  .slot { padding: 10px; gap: 8px; }
+  .slot-head { gap: 8px; }
+  .slot-head > span:last-child { flex-wrap: wrap; gap: 2px 6px; white-space: normal; }
+  .slot-btns .btn { font-size: 13.5px; padding-inline: 6px; min-height: 40px; }
+  .slot-sub { gap: 0 10px; }
+  .slot-sub .linkbtn { font-size: 12px; padding: 3px 0; }
+
+  /* クラブ選択：2列表示で一覧性を上げる */
+  .pick-head { padding-block: 7px; }
+  .pick-head h1 { font-size: 17px; }
+  .pick-body { gap: 9px; padding-block: 10px; padding-left: max(12px, env(safe-area-inset-left, 0px)); padding-right: max(12px, env(safe-area-inset-right, 0px)); }
+  .pick-body .chiprow { margin: 0 -12px; padding: 0 12px 2px; }
+  .chiprow button { padding: 5px 11px; font-size: 12.5px; }
+  .ragsbtn { padding: 8px 11px; }
+  .clubs { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; border: 0; border-radius: 0; overflow: visible; }
+  .club-row, .club-row:last-child { border: 1px solid var(--line); border-radius: 9px; padding: 7px 8px; gap: 6px; }
+  .club-row.on { box-shadow: inset 3px 0 var(--accent); }
+  .crestwrap { width: 26px; }
+  .club-row .crest-svg, .club-row .crest-img { max-width: 24px; max-height: 30px; }
+  .cn b { font-size: 13.5px; }
+  .cn small { font-size: 10px; }
+  .cv { font-size: 19px; }
+  .pick-foot { padding-block: 7px calc(8px + env(safe-area-inset-bottom, 0px)); }
+  .pick-foot .btn.big { min-height: 46px; font-size: 15px; }
+
+  /* シート・エンブレム一覧を詰める */
+  .panel-head { padding-block: 8px; }
+  .panel-head h2 { font-size: 15px; }
+  .panel-body { padding-block: 10px calc(12px + env(safe-area-inset-bottom, 0px)); }
+  .panel-foot { padding-block: 8px calc(8px + env(safe-area-inset-bottom, 0px)); }
+  .crestgrid { grid-template-columns: repeat(auto-fill, minmax(76px, 1fr)); gap: 6px; }
+  .crestcell { padding: 7px 4px; gap: 4px; font-size: 11px; }
+
+  /* 名簿・順位表の行を詰める */
+  .prow { min-height: 46px; padding: 6px 8px; }
+  .povr { font-size: 18px; }
+  .table td { padding: 4px 3px; }
+
+  /* 戦術・采配画面：ピッチが縦に伸びすぎないよう高さに合わせる */
+  .tboard { width: min(100%, 46vh); margin-inline: auto; }
+  #live .ht .tboard.mini { width: min(100%, 50vh); margin-inline: auto; }
+}
+
 /* ---------- 折りたたみ端末・タブレットの広い画面（幅640px以上・高さ480px以上） ---------- */
 @media (min-width: 640px) and (min-height: 480px) {
   .top-in { padding-left: 24px; padding-right: 24px; }
