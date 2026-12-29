@@ -6275,7 +6275,10 @@ function renderSeasonEnd() {
     </section>${nav("年間表彰へ")}`;
   if (step === 7) return `${awardsCard(c.awards)}${c.ach && c.ach.length ? `<section class="card"><h2 class="ch">🏅 実績</h2>${logList(c.ach)}</section>` : ""}${nav(c.wc ? "W杯の結果へ" : c.wcCoach ? "W杯へ（代表監督）" : "次へ")}`;
   if (step === 8 && c.wcCoach && !c.wc) return renderWcCoach(c);
-  if (step === 8 && c.wc) return `<section class="day-hero trophy"><span class="dow">杯</span><div><b>W杯 ${c.wc.year}</b><small>オフシーズンの6月、世界一を決める大会が開かれました</small></div></section>${wcCard(c.wc)}${nav("次へ")}`;
+  if (step === 8 && c.wc) {
+    const w = c.wc, n = wcStages(w), k = Math.min(d.wcStep || 0, n - 1);
+    return `<section class="day-hero trophy"><span class="dow">杯</span><div><b>W杯 ${w.year}</b><small>${n > 1 ? h(wcStageLabels[k]) : "オフシーズンの6月、世界一を決める大会が開かれました"}</small></div></section>${wcStageHTML(w, k)}${nav("次へ")}`;
+  }
   return `<section class="day-hero"><span class="dow">休</span><div><b>オフシーズン</b><small>今シーズンの全日程が終了しました</small></div></section>
     ${d.logs.length ? `<section class="card">${logList(d.logs)}</section>` : ""}
     ${offseasonMgrCards()}
@@ -6316,8 +6319,8 @@ function renderTable() {
 
 function renderGoals() {
   const view = T.recView || "now";
-  const top = `<div class="seg wide">${[["now", "今季の記録"], ["hist", "歴代シーズン"], ["yb", "年鑑"]].map(([k, l]) => `<button class="${view === k ? "on" : ""}" data-act="rec-view" data-arg="${k}">${l}</button>`).join("")}</div>`;
-  return `<section class="card">${top}${view === "hist" ? renderHistory() : view === "yb" ? renderYearbook() : renderNow()}</section>`;
+  const top = `<div class="seg wide">${[["now", "今季"], ["hist", "歴代"], ["yb", "年鑑"], ["wc", "W杯"]].map(([k, l]) => `<button class="${view === k ? "on" : ""}" data-act="rec-view" data-arg="${k}">${l}</button>`).join("")}</div>`;
+  return `<section class="card">${top}${view === "hist" ? renderHistory() : view === "yb" ? renderYearbook() : view === "wc" ? renderWcHistory() : renderNow()}</section>`;
 }
 function statSeg() {
   const st = T.statKind || "goals";
@@ -6648,7 +6651,13 @@ const ACTIONS = {
 
   "lv-close"(x) { LiveMatch.action("lv-close", x); },
   "cup-play"(a) { playCup(a === "live"); },
-  "cer-next"() { G.day.step += G.day.step === 0 ? 2 : 1; persist(); render(); window.scrollTo(0, 0); },
+  "cer-next"() {
+    const d = G.day, w = d.cer && d.cer.wc;
+    // W杯は「開幕→グループリーグ→決勝T①→決勝T②→表彰」のページ送り（旧セーブの記録は1ページ）
+    if (d.step === 8 && w && !d.cer.wcCoach) { const n = wcStages(w); if ((d.wcStep || 0) < n - 1) { d.wcStep = (d.wcStep || 0) + 1; persist(); render(); window.scrollTo(0, 0); return; } }
+    d.step += d.step === 0 ? 2 : 1; if (d.step === 9) d.wcStep = 0;
+    persist(); render(); window.scrollTo(0, 0);
+  },
   "skip-off"() { skipOffseason(); window.scrollTo(0, 0); },
   "day-by-day"() { G.day.phase = null; startDayEffects(); persist(); render(); },
   offer(a) {
@@ -7743,7 +7752,7 @@ function wcCreate(my) {
   if (my) { const t = teams.find(t => t.name === my.nat); if (t) { t.formation = my.formation; t.tactics = { style: my.style, line: my.line }; t.mine = true; } }
   const groups = Array.from({ length: gN }, () => []);
   for (let pot = 0; pot < 4; pot++) shuffle(teams.slice(pot * gN, pot * gN + gN)).forEach((t, i) => groups[i].push(t));
-  return { N, teams, groups, md: 0, ko: null, rounds: [], stage: null, winner: null, myNat: my ? my.nat : null, log: [] };
+  return { N, teams, groups, md: 0, ko: null, rounds: [], gRounds: [], stage: null, winner: null, myNat: my ? my.nat : null, log: [] };
 }
 const wcRest = t => { for (const p of t.roster) { p.condition = Math.min(100, p.condition + 25); p.fatigue = 0; p.injury_days = 0; p.susp = 0; } };
 const wcCmp = (a, b) => (b.points - a.points) || ((b.gf - b.ga) - (a.gf - a.ga)) || (b.gf - a.gf) || (a._tb ??= rnd()) - (b._tb ??= rnd());
@@ -7769,6 +7778,8 @@ function wcPlayDay(st, mine) {
     res.push([a, b, r]);
   }
   if (st.md < 3) {
+    // 各節の全結果（チーム番号で保存：[ホーム, アウェー, 得点, 失点]）※段階表示用
+    (st.gRounds = st.gRounds || []).push(res.map(([a, b, r]) => [st.teams.indexOf(a), st.teams.indexOf(b), r.hs, r.as]));
     st.md++;
     if (st.md === 3) wcSetupKo(st);
   } else {
@@ -7801,7 +7812,8 @@ function wcFinish(st) {
   const final = rounds[rounds.length - 1].res[0], runner = final[0] === winner.name ? final[1] : final[0];
   const top = stage[winner.name];
   const all = teams.flatMap(t => t.roster.map(p => ({ p, t, g: p.league_goals + p.cup_goals, a: (p.league_assists || 0) + (p.cup_assists || 0) })));
-  const sc = all.slice().sort((x, y) => (y.g - x.g) || (y.a - x.a))[0];
+  const byG = (x, y) => (y.g - x.g) || (y.a - x.a) || (getOvr(y.p) - getOvr(x.p));
+  const sc = all.slice().sort(byG)[0];
   const mv = x => x.g * 3 + x.a * 2 + getOvr(x.p) * .25 + stage[x.t.name] * 2.5;
   const mvp = all.slice().sort((x, y) => mv(y) - mv(x))[0];
   const myName = me().name;
@@ -7810,18 +7822,37 @@ function wcFinish(st) {
   give(sc.p._src, "ws"); give(mvp.p._src, "wm");
   const pk = x => ({ n: x.p.name, nat: x.t.name, club: x.p._club, g: x.g, as: x.a, mine: x.p._club === myName });
   const stTxt = n => n === top ? "優勝" : n === top - 1 ? "準優勝" : n === 0 ? "グループリーグ敗退" : `ベスト${Math.pow(2, top - n)}`;
-  const mine = teams.flatMap(t => t.roster.filter(p => p._club === myName).map(p => ({ n: p.name, nat: t.name, st: stTxt(stage[t.name]), g: p.league_goals + p.cup_goals })));
-  const rec = { year: G.season_year + 1, n: st.N, winner: winner.name, runner, groups: st.gTables.map(g => g.map(t => [t.name, t.won, t.drawn, t.lost, t.gf, t.ga, t.points])), rounds, scorer: pk(sc), mvp: pk(mvp), mine };
+  // あなたのクラブの代表選手（得点・アシスト・受賞）
+  const mine = teams.flatMap(t => t.roster.filter(p => p._club === myName).map(p => ({ n: p.name, nat: t.name, st: stTxt(stage[t.name]), g: p.league_goals + p.cup_goals, as: (p.league_assists || 0) + (p.cup_assists || 0), winner: t === winner, mvp: p === mvp.p, scorer: p === sc.p })));
+  const scorers = all.slice().sort(byG).slice(0, 10).map(pk);
+  // あなたのクラブへの波及：優勝メンバーは将来性+1、得点王・MVPは将来性+3。クラブのファンも増える
+  let fanUp = 0;
+  for (const t of teams) for (const p of t.roster) {
+    if (p._club !== myName) continue;
+    const src = p._src; if (!src || src.retired) continue;
+    let up = t === winner ? 1 : 0;
+    if (p === sc.p) { up = Math.max(up, 3); achGrant("wc_scorer"); pushNews(L(`🌍 W杯得点王：あなたのクラブの ${p.name}（${h(t.name)}代表）が${sc.g}得点で得点王に輝きました！将来性アップ`, "rare")); }
+    if (p === mvp.p) { up = Math.max(up, 3); achGrant("wc_mvp"); pushNews(L(`🌍 W杯MVP：あなたのクラブの ${p.name}（${h(t.name)}代表）が大会MVPに選ばれました！将来性アップ`, "rare")); }
+    if (up) src.potential = Math.min(105, (src.potential || 0) + up);
+  }
+  if (mine.some(x => x.winner)) { fanUp += .02; achGrant("wc_win"); pushNews(L(`🌍 W杯：${winner.name}が世界一！あなたのクラブから ${mine.filter(x => x.winner).map(x => x.n).slice(0, 4).join("・")} が出場していました`, "rare")); }
+  if (mine.some(x => x.scorer || x.mvp)) fanUp += .015;
+  if (fanUp) {
+    const m = me(); initFans(m);
+    const d = fanGain(m, Math.round((m.fans || 0) * fanUp)); m.fans += d;
+    pushNews(L(`🌍 W杯での活躍により、あなたのクラブのファンが +${d.toLocaleString()}人 増えました`, "good"));
+  }
+  const rec = { year: G.season_year + 1, n: st.N, winner: winner.name, runner, groups: st.gTables.map(g => g.map(t => [t.name, t.won, t.drawn, t.lost, t.gf, t.ga, t.points])), rounds, scorer: pk(sc), mvp: pk(mvp), mine, scorers, names: teams.map(t => t.name), gRounds: st.gRounds || [] };
   if (st.myNat) {   // 代表監督としての結果
     const n = stage[st.myNat] ?? 0, M = initMgr();
     rec.coach = { nat: st.myNat, st: stTxt(n) };
     const dRep = n === top ? 15 : n === top - 1 ? 10 : n === top - 2 ? 6 : n === top - 3 ? 3 : n >= 2 ? 1 : n === 1 ? 0 : -5;
     M.rep = clamp(M.rep + dRep, 0, 100); rec.coach.dRep = dRep;
+    M.natHist = M.natHist || []; M.natHist.push({ year: G.season_year + 1, nat: st.myNat, st: stTxt(n), dRep });
     if (n === top) achGrant("wc_coach");
     if (n === 0) { rec.coach.quit = true; M.nat = null; }
   }
   (G.wc = G.wc || []).push(rec);
-  if (mine.some(x => x.nat === winner.name)) achGrant("wc_win");
   return rec;
 }
 function worldCup() {
@@ -7831,7 +7862,6 @@ function worldCup() {
 }
 function wcCard(w) {
   if (!w) return "";
-  const gl = "ABCDEFGHIJKL";
   const rnd_ = r => wcBracketHTML([r], null, "", w.coach ? w.coach.nat : null);
   const late = w.rounds.filter(r => ["準々決勝", "準決勝", "決勝"].includes(r.name)), early = w.rounds.filter(r => !late.includes(r));
   return `<section class="card trophy"><h2 class="ch">🌍 W杯 ${w.year}<small>${w.n || 16}か国</small></h2>
@@ -7839,18 +7869,54 @@ function wcCard(w) {
     ${w.coach ? `<p class="good">🧑‍💼 あなたが率いた${h(w.coach.nat)}代表：<b>${h(w.coach.st)}</b>（評判 ${w.coach.dRep >= 0 ? "+" : ""}${w.coach.dRep}）${w.coach.quit ? "・代表監督を退任" : ""}</p>` : ""}
     <ul class="awards"><li class="${w.mvp.mine ? "mine" : ""}"><span>大会MVP</span><b>${h(w.mvp.n)}</b><small>${fl(w.mvp.nat)}${h(w.mvp.nat)} · ${h(w.mvp.club)} · ${w.mvp.g}得点${w.mvp.as}A</small></li>
     <li class="${w.scorer.mine ? "mine" : ""}"><span>得点王</span><b>${h(w.scorer.n)}</b><small>${fl(w.scorer.nat)}${h(w.scorer.nat)} · ${h(w.scorer.club)} · ${w.scorer.g}得点</small></li></ul>
-    ${w.mine.length ? `<h3 class="sh">あなたのクラブの代表選手</h3><ul class="b11 one">${w.mine.map(x => `<li class="mine"><b>${h(x.n)}</b><small>${h(x.nat)} · ${typeof x.st === "number" ? ["グループリーグ敗退", "準々決勝敗退", "準決勝敗退", "準優勝", "優勝"][x.st] : h(x.st)} · ${x.g}得点</small></li>`).join("")}</ul>` : `<p class="muted small">あなたのクラブから代表に選ばれた選手はいませんでした。</p>`}
+    ${w.mine.length ? `<h3 class="sh">あなたのクラブの代表選手</h3><ul class="b11 one">${w.mine.map(x => `<li class="mine"><b>${h(x.n)}</b><small>${fl(x.nat)}${h(x.nat)} · ${typeof x.st === "number" ? ["グループリーグ敗退", "準々決勝敗退", "準決勝敗退", "準優勝", "優勝"][x.st] : h(x.st)} · ${x.g}得点${x.as ? `${x.as}アシスト` : ""}${x.mvp ? " · 大会MVP" : ""}${x.scorer ? " · 得点王" : ""}${x.winner ? " · 優勝" : ""}</small></li>`).join("")}</ul>` : `<p class="muted small">あなたのクラブから代表に選ばれた選手はいませんでした。</p>`}
+    ${w.scorers && w.scorers.length ? `<h3 class="sh">得点ランキング</h3><ol class="rank">${w.scorers.slice(0, 10).map(x => `<li class="${x.mine ? "mine" : ""}"><b>${h(x.n)}</b><span>${x.g}点</span><small>${fl(x.nat)}${h(x.nat)} · ${h(x.club)}${x.mine ? " · 自クラブ" : ""}</small></li>`).join("")}</ol>` : ""}
     <h3 class="sh">決勝トーナメント</h3>${late.map(rnd_).join("")}
     ${early.length ? `<details class="more"><summary>${early.map(r => r.name).join("・")}</summary>${early.map(rnd_).join("")}</details>` : ""}
     <details class="more"><summary>グループリーグ（${w.groups.length}組）</summary>${wcGroupsHTML(w.groups, w.coach ? w.coach.nat : null)}</details></section>`;
+}
+// ---- W杯の段階表示（シーズン終了セレモニー：開幕→グループリーグ→決勝T①→決勝T②→表彰） ----
+const wcStages = w => (w && w.gRounds && w.gRounds.length === 3 && w.names) ? 5 : 1;
+const wcStageLabels = ["開幕・出場国", "グループリーグ 結果", "決勝トーナメント①", "決勝トーナメント②", "決勝・表彰"];
+function wcStageHTML(w, k) {
+  if (wcStages(w) === 1) return wcCard(w);
+  const N = w.names, mineNat = new Set((w.mine || []).map(x => x.nat)), myNat = w.coach ? w.coach.nat : null;
+  if (k === 0) {
+    return `<section class="card trophy"><h2 class="ch">🌍 W杯 ${w.year}<small>${w.n}か国</small></h2>
+      <p class="muted small">4年に1度、世界${w.n}か国が頂点を争います。まずは各組4チームの総当たり3試合・グループリーグから。</p>
+      <h3 class="sh">組み合わせ</h3>${w.groups.map((g, i) => `<p class="cuplist"><b>${"ABCDEFGHIJKL"[i]}組</b>　${g.map(t => `<span class="${mineNat.has(t[0]) ? "mine" : ""}">${fl(t[0])}${h(t[0])}</span>`).join(" ")}</p>`).join("")}
+      ${(w.mine || []).length ? `<h3 class="sh">あなたのクラブの代表選手（${w.mine.length}人）</h3><ul class="b11 one">${w.mine.map(x => `<li class="mine"><b>${h(x.n)}</b><small>${fl(x.nat)}${h(x.nat)}</small></li>`).join("")}</ul>` : `<p class="muted small">あなたのクラブから代表に選ばれた選手はいませんでした。</p>`}
+    </section>`;
+  }
+  if (k === 1) {
+    const dn = ["第1節", "第2節", "第3節"];
+    return `<section class="card"><h2 class="ch">🌍 W杯 ${w.year} グループリーグ</h2>
+      ${w.gRounds.map((res, md) => `<h3 class="sh">${dn[md]}</h3><ul class="scores">${res.map(([hi, ai, hs, as]) => `<li class="${mineNat.has(N[hi]) || mineNat.has(N[ai]) ? "mine" : ""}"><span>${fl(N[hi])}${h(N[hi])}</span><b>${hs} - ${as}</b><span>${fl(N[ai])}${h(N[ai])}</span></li>`).join("")}</ul>`).join("")}
+      <details class="fold"><summary>各組の最終順位（決勝トーナメント進出国）</summary>${wcGroupsHTML(w.groups, myNat)}</details>
+    </section>`;
+  }
+  if (k >= 4) return wcCard(w);
+  const rnds = k === 2 ? w.rounds.slice(0, 2) : w.rounds.slice(2);
+  return `<section class="card"><h2 class="ch">🌍 W杯 ${w.year} 決勝トーナメント</h2>${rnds.map(r => `<h3 class="sh">${h(r.name)}</h3>${wcBracketHTML([r], null, "", myNat)}`).join("")}</section>`;
+}
+// 次のW杯の年（シーズン年+1 が 4n+2 の年。例：2025-26シーズンの終了後が2026年大会）
+function nextWcYear() { let y = G.season_year + 1; while (y % 4 !== 2) y++; return y; }
+// 記録タブ「W杯」：歴代大会の一覧と詳細
+function renderWcHistory() {
+  const list = (G.wc || []).slice().reverse(), M = initMgr(), next = nextWcYear();
+  const head = `<p class="muted small">4年に1度、6月のオフシーズンに世界48か国で開かれます。次のW杯：<b>${next}年6月</b>${M.nat ? ` · あなたは <b>${h(M.nat)}代表</b> の監督です` : ""}</p>`;
+  if (!list.length) return head + `<div class="empty"><b>まだW杯が開かれていません</b><p class="muted small">最初のW杯は2026年6月。シーズン終了後のオフシーズンに結果が発表されます。</p></div>`;
+  return head + list.map((w, i) => `<details class="fold wchist"${i === 0 ? " open" : ""}><summary>${w.year}年　${fl(w.winner)}<b>${h(w.winner)}</b> 優勝${w.coach ? ` · ${h(w.coach.nat)}代表 ${h(w.coach.st)}` : ""}</summary>${wcCard(w)}</details>`).join("");
 }
 AW_LABEL.w = "W杯優勝"; AW_LABEL.ws = "W杯得点王"; AW_LABEL.wm = "W杯MVP";
 ACH.push(
   ["academy5", "生え抜き軍団", "1部で、ユース出身の選手を先発に5人以上そろえてシーズンを終える", "選手"],
   ["son", "受け継がれる血", "二世の選手を獲得する", "選手"],
   ["wc_win", "世界王者を出す", "自チームの選手がW杯で優勝する", "選手"],
+  ["wc_scorer", "世界一のストライカー", "自チームの選手がW杯で得点王になる", "選手"],
+  ["wc_mvp", "世界一の選手", "自チームの選手がW杯で大会MVPに選ばれる", "選手"],
 );
-for (const a of ACH.slice(-3)) ACH_BY[a[0]] = a;
+for (const a of ACH.slice(-5)) ACH_BY[a[0]] = a;
 
 // 毎日の処理：3月にユースの昇格候補
 function careerDaily() {
@@ -7869,7 +7935,23 @@ function careerNotice2() {
   // 1〜6月：契約が今季までの選手がいる間は、ホームに契約更新の案内を出す
   const mo = month(), exp = mo >= 1 && mo <= 6 ? active(m).filter(p => p.ct != null && ctLeft(p) <= 1).sort((a, b) => getOvr(b) - getOvr(a)) : [];
   const ctCard = exp.length ? `<section class="card notice"><h2 class="ch">📝 契約満了が近い選手（${exp.length}人）</h2><p class="small">${exp.slice(0, 4).map(p => `${h(p.name)}（${p.age}歳・総合${getOvr(p)}）`).join("・")}${exp.length > 4 ? ` ほか${exp.length - 4}人` : ""}</p><p class="muted small">シーズン終了までに更新しないと退団し、フリーエージェントになります。</p><button class="btn primary wide" data-act="sheet" data-arg="contracts">契約更新へ</button></section>` : "";
-  return (typeof headhuntCard === "function" ? headhuntCard() : "") + bn + ctCard + (c.length ? `<section class="card notice"><h2 class="ch">🎓 ユース昇格候補（${c.length}人）</h2><p class="muted small">アカデミーから、トップチームに上げたい若手の報告が届いています。</p><button class="btn primary wide" data-act="sheet" data-arg="academy">候補を見る</button></section>` : "");
+  // W杯イヤー（1〜6月）：開幕予告と自クラブの代表有力選手
+  const wcNotice = isWcYear() && mo >= 1 && mo <= 6 ? wcYearNotice(m) : "";
+  return (typeof headhuntCard === "function" ? headhuntCard() : "") + bn + wcNotice + ctCard + (c.length ? `<section class="card notice"><h2 class="ch">🎓 ユース昇格候補（${c.length}人）</h2><p class="muted small">アカデミーから、トップチームに上げたい若手の報告が届いています。</p><button class="btn primary wide" data-act="sheet" data-arg="academy">候補を見る</button></section>` : "");
+}
+// W杯イヤーにホームへ出す予告カード（代表有力選手は日付ごとに計算してキャッシュ）
+function wcYearNotice(m) {
+  const yr = G.season_year + 1, M = initMgr(), key = `${G.date}|${yr}`;
+  if (!T._wcNotice || T._wcNotice.key !== key) {
+    const picked = new Map();
+    try { for (const s of wcSquads(48)) for (const [p] of s.pick) picked.set(p, s.nat); } catch (e) {}
+    T._wcNotice = { key, list: active(m).filter(p => picked.has(p)).map(p => ({ n: p.name, nat: picked.get(p), ovr: getOvr(p) })).sort((a, b) => b.ovr - a.ovr) };
+  }
+  const list = T._wcNotice.list;
+  return `<section class="card notice"><h2 class="ch">🌍 ${yr}年 W杯 <small>6月開幕</small></h2>
+    <p class="small">${M.nat ? `あなたが率いる <b>${h(M.nat)}代表</b> が世界一を目指します。` : `世界48か国が集う4年に1度の大会。シーズン終了後の6月に開かれます。`}</p>
+    ${list.length ? `<p class="muted small">あなたのクラブの代表有力選手：${list.slice(0, 6).map(x => `${h(x.n)}（${h(x.nat)}・${x.ovr}）`).join("・")}${list.length > 6 ? ` ほか${list.length - 6}人` : ""}</p>` : `<p class="muted small">あなたのクラブから代表有力の選手はまだいません。</p>`}
+  </section>`;
 }
 
 // =====================================================================
@@ -8075,23 +8157,43 @@ function switchClub(idx) {
   addEvent(`🤝 ${nw.name} の監督に就任`); G.ru = null; G.wk = null;
 }
 // ---- 代表監督 ----
+const NAT_REP_MIN = 50;   // 代表監督のオファー・立候補に必要な評判
+function natWindow(rep) { return rep >= 85 ? [0, 12] : rep >= 70 ? [8, 28] : [16, 48]; }   // 評判に見合う代表の強さ（wcSquadsの順位帯）
 function natOffers() {
-  const M = initMgr(); if (M.rep < 55 || M.nat) return null;
-  const sq = wcSquads(48).map(s => s.nat), lo = M.rep >= 85 ? 0 : M.rep >= 70 ? 8 : 20, hi = M.rep >= 85 ? 12 : M.rep >= 70 ? 28 : 48;
-  const c = sq.slice(lo, hi); if (!c.length || rnd() > .5) return null;
+  const M = initMgr(); if (M.rep < NAT_REP_MIN || M.nat) return null;
+  const sq = wcSquads(48).map(s => s.nat), [lo, hi] = natWindow(M.rep), c = sq.slice(lo, hi);
+  if (!c.length || rnd() > .6) return null;
   return sample(c, Math.min(2, c.length));
 }
+// 代表監督への立候補：評判に見合った国の候補（自国の代表を優先して含める）
+function natSeekCands() {
+  const M = initMgr(); if (M.rep < NAT_REP_MIN || M.nat) return [];
+  const sq = wcSquads(48).map(s => s.nat), [lo, hi] = natWindow(M.rep), c = sq.slice(lo, hi);
+  if (!c.length) return [];
+  const pick = sample(c, Math.min(3, c.length));
+  const own = typeof COUNTRY_NATION !== "undefined" ? COUNTRY_NATION[G.country] : null;
+  if (own && c.includes(own) && !pick.includes(own)) pick[pick.length - 1] = own;
+  return pick;
+}
+SHEETS.natseek = s => {
+  const M = initMgr(), cands = s.cands || [];
+  return { title: "🌍 代表監督に立候補", body: `<p class="muted small">あなたの評判（${M.rep}）に見合った代表チームです。クラブとの兼任で、${isWcYear() ? `今季のW杯（${G.season_year + 1}年6月）` : `次のW杯（${nextWcYear()}年6月）`}から指揮を執ります。グループリーグで敗退すると退任です。</p>
+    ${cands.length ? `<div class="splist">${cands.map(n => { const rk = wcSquads(48).findIndex(x => x.nat === n) + 1; return `<div class="sprow"><div><b>${h(n)} 代表</b><small>代表の強さ ${rk}位</small></div><button class="btn primary sm" data-act="nat-seek-take" data-arg="${h(n)}">引き受ける</button></div>`; }).join("")}</div>` : `<p class="muted small">今はオファーがありません。</p>`}
+    <button class="btn ghost wide sm" data-act="sheet-close">やめる</button>` };
+};
 function mgrCard() {
   const M = initMgr(), m = me(), bar = (v, cls) => `<span class="meter ${cls}"><i style="width:${v}%"></i></span>`;
   const t = M.target;
+  const hist = (M.natHist || []).slice(-4);
   return `<section class="card"><h2 class="ch">監督</h2><dl class="kv">
     <dt>評判</dt><dd>${bar(M.rep, "rep")} ${M.rep}</dd>
     <dt>会長の信頼</dt><dd>${bar(M.conf ?? 60, (M.conf ?? 60) < 30 ? "bad" : "")} ${M.conf ?? 60}</dd>
     <dt>今季の目標</dt><dd>${t ? h(t.text) : "-"}（いま${myRank()}位）</dd>
     <dt>通算</dt><dd>${M.w}勝${M.d}分${M.l}敗 · ${M.seasons || 0}シーズン${M.fired ? ` · 解任${M.fired}回` : ""}</dd>
-    <dt>代表監督</dt><dd>${M.nat ? `${h(M.nat)}（兼任）` : "なし"}</dd></dl>
+    <dt>代表監督</dt><dd>${M.nat ? `${h(M.nat)}（兼任） · 次のW杯 ${nextWcYear()}年6月${isWcYear() ? "（今季終了後）" : ""}` : "なし"}</dd></dl>
     <p class="muted small">${M.clubs.map(x => `${h(x.club)} ${x.from}${x.to ? `〜${x.to}` : "〜"}`).join(" → ")}</p>
-    ${M.nat ? `<button class="btn ghost wide sm" data-act="nat-quit">代表監督を退任する</button>` : ""}</section>`;
+    ${hist.length ? `<p class="muted small">代表監督の成績：${hist.map(x => `${x.year}年 ${h(x.nat)} ${h(x.st)}`).join(" ／ ")}</p>` : ""}
+    ${M.nat ? `<button class="btn ghost wide sm" data-act="nat-quit">代表監督を退任する</button>` : M.rep >= NAT_REP_MIN ? `<button class="btn wide" data-act="nat-seek"><b>🌍 代表監督に立候補する</b><small>${isWcYear() ? "今季のW杯（6月）から指揮できます" : `次のW杯は${nextWcYear()}年6月`}</small></button>` : `<p class="muted small">評判 ${NAT_REP_MIN} 以上になると、代表監督に立候補できます（いま ${M.rep}）。</p>`}</section>`;
 }
 function offerList(idxs, act) {
   return `<div class="splist">${idxs.map(i => { const t = G.teams[i]; return `<div class="sprow"><div><b>${crest(t.name, 20)} ${h(t.name)}</b><small>${h(teamLeagueName(t))} · 先発平均 ${Math.round(xiAvg(t))} · 資金 ${yen(clamp(t.money, 5000, 300000))} · ファン ${(t.fans || 0).toLocaleString()}人</small></div><button class="btn primary sm" data-act="${act}" data-arg="${i}">就任する</button></div>`; }).join("")}</div>`;
@@ -8115,9 +8217,12 @@ function mgrEvalCard(ev) {
 Object.assign(ACTIONS, {
   "mgr-take"(i) { const d = G.day; switchClub(Number(i)); G.fired = null; G.mgrOffers = null; persist(); render(); window.scrollTo(0, 0); toast("新しいクラブの監督に就任しました", "good"); },
   "mgr-stay"() { G.mgrOffers = null; persist(); render(); },
-  "nat-take"(n) { const M = initMgr(); M.nat = n; M.natSince = G.season_year; G.natOffers = null; G.day.logs.push(L(`🌍 ${n}代表の監督に就任しました（クラブと兼任）。`, "head")); persist(); render(); },
+  "nat-take"(n) { const M = initMgr(); M.nat = n; M.natSince = G.season_year; G.natOffers = null; G.natSeek = null; G.day.logs.push(L(`🌍 ${n}代表の監督に就任しました（クラブと兼任）。次のW杯は${nextWcYear()}年6月です。`, "head")); persist(); render(); },
   "nat-no"() { G.natOffers = null; persist(); render(); },
   "nat-quit"() { const M = initMgr(); G.day.logs.push(L(`${M.nat}代表の監督を退任しました。`)); M.nat = null; persist(); render(); },
+  // 代表監督に立候補（評判に見合った国を提示。候補はシーズンごとに固定）
+  "nat-seek"() { const M = initMgr(); if (M.nat || M.rep < NAT_REP_MIN) return; if (!G.natSeek || G.natSeek.y !== G.season_year) G.natSeek = { y: G.season_year, cands: natSeekCands() }; openSheet({ kind: "natseek", cands: G.natSeek.cands.slice() }); },
+  "nat-seek-take"(n) { ACTIONS["nat-take"](n); closeSheet(true); toast(`${n}代表の監督に就任しました`, "good"); },
 });
 // ---- 代表監督としてのW杯（シーズン終了の発表のあと） ----
 function natCandidates(nat) {
@@ -8140,9 +8245,9 @@ function renderWcCoach(c) {
   if (U.phase === "squad") {
     const n = U.sel.size, gk = [...U.sel].filter(p => p.pos === "GK").length, ok = n === 26 && gk >= 2;
     return hero + `<section class="card"><h2 class="ch">代表メンバー選考<small>${n}/26人 · GK${gk}人</small></h2>
-      <p class="muted small">26人（GKは2人以上）を選んでください。最初は能力順のおすすめが選ばれています。</p>
+      <p class="muted small">26人（GKは2人以上）を選んでください。最初は能力順のおすすめが選ばれています。「自クラブ」はあなたのクラブから選ばれた代表選手です。</p>
       <div class="row2"><button class="btn ghost sm" data-act="wc-auto">おすすめに戻す</button><button class="btn primary sm" data-act="wc-squad-ok" ${ok ? "" : "disabled"}>この26人で決定</button></div>
-      <ul class="wcsel">${U.cand.map(([p, t], i) => `${i === 0 || U.cand[i - 1][0].pos !== p.pos ? `<li class="wch">${{ GK: "GK", DF: "DF（守備）", MF: "MF（中盤）", FW: "FW（攻撃）" }[p.pos]}（選択 ${[...U.sel].filter(q => q.pos === p.pos).length}人）</li>` : ""}<li class="${U.sel.has(p) ? "on" : ""}"><button data-act="wc-sel" data-arg="${i}"><span class="pos pos-${p.pos}">${posTxt(p)}</span><b>${h(p.name)}</b><small>${h(t.name)} · ${p.age}歳</small><em>${getOvr(p)}</em></button></li>`).join("")}</ul></section>`;
+      <ul class="wcsel">${U.cand.map(([p, t], i) => `${i === 0 || U.cand[i - 1][0].pos !== p.pos ? `<li class="wch">${{ GK: "GK", DF: "DF（守備）", MF: "MF（中盤）", FW: "FW（攻撃）" }[p.pos]}（選択 ${[...U.sel].filter(q => q.pos === p.pos).length}人）</li>` : ""}<li class="${U.sel.has(p) ? "on" : ""}"><button data-act="wc-sel" data-arg="${i}"><span class="pos pos-${p.pos}">${posTxt(p)}</span><b>${h(p.name)}</b><small>${h(t.name)}${t === me() ? " · 自クラブ" : ""} · ${p.age}歳</small><em>${getOvr(p)}</em></button></li>`).join("")}</ul></section>`;
   }
   if (U.phase === "tac") {
     const chips = (list, key) => `<div class="chiprow">${list.map(([k, l]) => `<button class="${U[key] === k ? "on" : ""}" data-act="wc-tac" data-arg="${key}:${k}">${h(l)}</button>`).join("")}</div>`;
@@ -8157,18 +8262,34 @@ function renderWcCoach(c) {
   const my = wcMyMatch(st), myT = st.teams.find(t => t.name === nat), alive = wcAlive(st);
   const grp = st.groups.find(g => g.includes(myT));
   const table = grp ? `<table class="mini"><tr><th></th><th>勝</th><th>分</th><th>敗</th><th>得失</th><th>点</th></tr>${grp.slice().sort(wcCmp).map(t => `<tr class="${t === myT ? "up" : ""}"><td>${fl(t.name)}${h(t.name)}</td><td>${t.won}</td><td>${t.drawn}</td><td>${t.lost}</td><td>${t.gf - t.ga}</td><td><b>${t.points}</b></td></tr>`).join("")}</table>` : "";
-  const last = U.last ? `<h3 class="sh">前回の結果</h3><p class="wcr">${U.last.map(([a, b, r]) => `<span class="${a === myT || b === myT ? "mine" : ""}">${fl(a.name)}${h(a.name)} ${r.disp ? `${r.disp.hs}-${r.disp.as}` : `${r.hs}-${r.as}`} ${fl(b.name)}${h(b.name)}${r.disp ? (r.disp.pk ? `（PK ${r.disp.pk[0]}-${r.disp.pk[1]}）` : "（延長）") : ""}</span>`).join("")}</p>` : "";
+  // 前回の自分の試合：スコアと得点者
+  let last = "";
+  const lm = U.last && U.last[0];
+  if (lm) {
+    const [a, b, r] = lm, sc = r.disp ? `${r.disp.hs} - ${r.disp.as}${r.disp.pk ? `（PK ${r.disp.pk[0]}-${r.disp.pk[1]}）` : "（延長）"}` : `${r.hs} - ${r.as}`;
+    const gl = r.stats && r.stats.gl ? r.stats.gl : [];
+    last = `<h3 class="sh">前回の結果${U.lastLabel ? `（${h(U.lastLabel)}）` : ""}</h3><p class="wcr"><span class="mine">${fl(a.name)}${h(a.name)} ${sc} ${fl(b.name)}${h(b.name)}</span></p>` + (gl.length ? `<p class="small muted">⚽ ${gl.map(([p, as, side, min]) => `${min ? `${min}' ` : ""}${h(p.name)}${as ? `（A ${h(as.name)}）` : ""}`).join(" ／ ")}</p>` : "");
+  }
+  // この日の全結果（折りたたみ）と得点ランキング
+  const allLast = U.lastAll && U.lastAll.length > 1 ? `<details class="fold"><summary>${h(U.lastLabel || "この日")}の全結果</summary><ul class="scores">${U.lastAll.map(([a, b, r]) => { const sc = r.disp ? `${r.disp.hs} - ${r.disp.as}${r.disp.pk ? ` PK${r.disp.pk[0]}-${r.disp.pk[1]}` : " 延長"}` : `${r.hs} - ${r.as}`; return `<li class="${a.name === nat || b.name === nat ? "mine" : ""}"><span>${fl(a.name)}${h(a.name)}</span><b>${sc}</b><span>${fl(b.name)}${h(b.name)}</span></li>`; }).join("")}</ul></details>` : "";
+  const allP = st.teams.flatMap(t => t.roster.map(p => ({ p, nat: t.name, g: p.league_goals + p.cup_goals, a: (p.league_assists || 0) + (p.cup_assists || 0) })));
+  const tops = allP.filter(x => x.g > 0).sort((x, y) => (y.g - x.g) || (y.a - x.a) || (getOvr(y.p) - getOvr(x.p))).slice(0, 5);
+  const topHtml = tops.length ? `<h3 class="sh">得点ランキング</h3><ol class="rank">${tops.map(x => `<li${x.nat === nat ? ` class="mine"` : ""}><b>${h(x.p.name)}</b><span>${x.g}点</span><small>${fl(x.nat)}${h(x.nat)}${x.nat === nat ? " · 自国" : ""}</small></li>`).join("")}</ol>` : "";
   const body = my ? `<p class="wcnext"><b>${h(wcDayName(st))}</b><br>${fl(my[0].name)}${h(my[0].name)} vs ${fl(my[1].name)}${h(my[1].name)}</p><div class="row2"><button class="btn primary" data-act="wc-play" data-arg="live">実況で観る</button><button class="btn ghost" data-act="wc-play" data-arg="skip">結果だけ</button></div>`
     : `<p>${alive ? "" : `<b>${h(nat)}は敗退しました。</b>`}</p><button class="btn primary wide" data-act="wc-rest">${alive ? "次へ" : "残りの試合を進める"}</button>`;
   const gtab = st.groups.map(g => g.slice().sort(wcCmp).map(t => [t.name, t.won, t.drawn, t.lost, t.gf, t.ga, t.points]));
   const more = `<details class="card fold" ${st.md >= 3 ? "open" : ""}><summary>🏆 決勝トーナメント表</summary>${st.md >= 3 ? wcBracketHTML(st.rounds, st.winner ? [] : st.ko, wcDayName(st), nat) : `<p class="muted small">グループリーグの終了後に決まります（各組の上位2チーム${st.N === 48 ? "と、成績の良い3位8チーム" : ""}が進出）。</p>`}</details>
-    <details class="card fold" ${st.md < 3 ? "" : ""}><summary>📊 グループリーグ 全${st.groups.length}組の順位表</summary>${wcGroupsHTML(gtab, nat)}</details>`;
-  return hero + `<section class="card"><h2 class="ch">${fl(nat)}${h(nat)}代表</h2>${body}${st.md <= 3 && grp ? `<h3 class="sh">グループ</h3>${table}` : ""}${last}</section>${more}`;
+    <details class="card fold"><summary>📊 グループリーグ 全${st.groups.length}組の順位表</summary>${wcGroupsHTML(gtab, nat)}</details>`;
+  return hero + `<section class="card"><h2 class="ch">${fl(nat)}${h(nat)}代表</h2>${body}${st.md <= 3 && grp ? `<h3 class="sh">グループ</h3>${table}` : ""}${last}${allLast}${topHtml}</section>${more}`;
 }
-function wcAfterDay(res) {
-  const U = T.wcUI; U.last = res.filter(([a, b]) => a.name === U.nat || b.name === U.nat || res.length <= 4);
+function wcAfterDay(res, label) {
+  const U = T.wcUI;
+  U.last = res.filter(([a, b]) => a.name === U.nat || b.name === U.nat);
+  U.lastAll = res; U.lastLabel = label || "";
   if (U.st.winner) {
     const c = G.day.cer; c.wc = wcFinish(U.st); c.wcCoach = false; T.wcUI = null;
+    c.ach = (c.ach || []).concat(G.achNews || []); G.achNews = [];   // 大会後のニュース・実績をセレモニーに反映
+    G.day.wcStep = wcStages(c.wc) - 1;   // 代表監督：表彰ページから表示
     G.day.logs.push(L(`🌍 W杯：${c.wc.coach.nat}代表は${c.wc.coach.st}（評判 ${c.wc.coach.dRep >= 0 ? "+" : ""}${c.wc.coach.dRep}）${c.wc.coach.quit ? "。代表監督を退任しました" : ""}`, "head"));
   }
   persist(); render(); window.scrollTo(0, 0);
@@ -8180,19 +8301,20 @@ Object.assign(ACTIONS, {
   "wc-tac"(a) { const [k, v] = a.split(":"); T.wcUI[k] = v; render(); },
   "wc-start"() {
     const U = T.wcUI, pick = U.cand.filter(([p]) => U.sel.has(p));
-    U.st = wcCreate({ nat: U.nat, pick, formation: U.formation, style: U.style, line: U.line }); U.phase = "play"; render(); window.scrollTo(0, 0);
+    U.st = wcCreate({ nat: U.nat, pick, formation: U.formation, style: U.style, line: U.line }); U.phase = "play"; U.last = null; U.lastAll = null; render(); window.scrollTo(0, 0);
   },
   "wc-play"(mode) {
     const U = T.wcUI, st = U.st, my = wcMyMatch(st); if (!my) return;
-    const myT = st.teams.find(t => t.name === U.nat), ko = st.md >= 3;
-    if (mode === "live") startLive(my[0], my[1], { playerTeam: myT, myStarters: getStarters(myT), myOrdered: false, isCup: ko, title: `W杯 ${wcDayName(st)}` }, r => wcAfterDay(wcPlayDay(st, r)));
-    else wcAfterDay(wcPlayDay(st));
+    const myT = st.teams.find(t => t.name === U.nat), ko = st.md >= 3, label = wcDayName(st);
+    if (mode === "live") startLive(my[0], my[1], { playerTeam: myT, myStarters: getStarters(myT), myOrdered: false, isCup: ko, title: `W杯 ${label}` }, r => wcAfterDay(wcPlayDay(st, r), label));
+    else wcAfterDay(wcPlayDay(st), label);
   },
   "wc-rest"() {
     const U = T.wcUI, st = U.st;
-    if (wcAlive(st)) { wcAfterDay(wcPlayDay(st)); return; }
-    let res = []; while (!st.winner) res = wcPlayDay(st);
-    wcAfterDay(res);
+    if (wcAlive(st)) { const label = wcDayName(st); wcAfterDay(wcPlayDay(st), label); return; }
+    // 敗退後：残りの試合を一気に進める
+    let res = []; while (!st.winner && !wcAlive(st)) res = wcPlayDay(st);
+    wcAfterDay(res, "");
   },
 });
 ACH.push(
